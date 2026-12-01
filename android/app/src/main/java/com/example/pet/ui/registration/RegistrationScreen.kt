@@ -86,6 +86,7 @@ fun RegistrationScreen(
     fun submit() {
         if (loading) return
         submitError = false
+        submitErrorText = null
         nameError = FormRules.fullNameError(name)
         phoneError = if (phone.length != FormRules.PHONE_LENGTH) R.string.text_3_6 else null
         emailError = when {
@@ -122,7 +123,6 @@ fun RegistrationScreen(
                 result
                     .onSuccess { onSuccess(role) }
                     .onFailure { error ->
-                        android.util.Log.e("Auth", "register failed", error)
                         if (error is AccountExistsException) emailError = R.string.text_3_14
                         else {
                             submitError = true
@@ -258,7 +258,7 @@ fun RegistrationScreen(
 
             if (submitError) {
                 Text(
-                    text = stringResource(R.string.common_request_error),
+                    text = submitErrorText ?: stringResource(R.string.common_request_error),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                     textAlign = TextAlign.Center,

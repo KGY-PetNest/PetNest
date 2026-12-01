@@ -32,7 +32,7 @@ object PendingRegistrationRepository {
         redis.get(key(email)).await()?.let { Json.decodeFromString<PendingRegistration>(it) }
 
     suspend fun update(pending: PendingRegistration) {
-        redis.set(key(pending.email), Json.encodeToString(pending), SetArgs().keepttl()).await()
+        redis.set(key(pending.email), Json.encodeToString(pending), SetArgs().xx().keepttl()).await()
     }
 
     suspend fun delete(email: String) {

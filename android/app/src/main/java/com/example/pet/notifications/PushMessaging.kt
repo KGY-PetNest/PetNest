@@ -24,9 +24,13 @@ object PushRegistrar {
         }
     }
 
-    fun signOut(context: Context) {
+    fun signOut(context: Context, sessionId: String? = null) {
         pushScope.launch {
-            AppContainer.auth.logout()
+            if (sessionId != null) {
+                AppContainer.auth.revokeSession(sessionId)
+            } else {
+                AppContainer.auth.logout()
+            }
             AppContainer.push.unregister()
         }
         if (isFirebaseReady(context)) {

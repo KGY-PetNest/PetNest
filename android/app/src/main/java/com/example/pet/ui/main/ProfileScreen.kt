@@ -29,6 +29,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -68,6 +69,10 @@ fun ProfileScreen(
     val profile by AppContainer.profiles.profile(UserRole.Owner).collectAsStateWithLifecycle()
     val pets by AppContainer.pets.pets.collectAsStateWithLifecycle()
     val primary = MaterialTheme.colorScheme.primary
+
+    LaunchedEffect(Unit) {
+        AppContainer.pets.ensureLoaded()
+    }
 
     Column(
         modifier = modifier

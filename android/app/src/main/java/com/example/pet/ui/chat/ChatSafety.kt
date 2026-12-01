@@ -33,6 +33,7 @@ import com.example.pet.data.shortPersonName
 import com.example.pet.notifications.ChatNotifier
 import kotlinx.coroutines.launch
 import com.example.pet.ui.components.ReportSheet
+import com.example.pet.ui.components.showRequestError
 
 private val ChatReportReasons = ReportReason.entries - ReportReason.Fake
 
@@ -83,7 +84,12 @@ fun ChatSafetyDialogs(state: ChatSafetyState, chat: Chat, onDeleted: () -> Unit)
                     onClick = {
                         state.blockDialogOpen = false
                         scope.launch {
-                            if (unblock) AppContainer.chats.unblock(chat.id) else AppContainer.chats.block(chat.id)
+                            val result = if (unblock) {
+                                AppContainer.chats.unblock(chat.id)
+                            } else {
+                                AppContainer.chats.block(chat.id)
+                            }
+                            if (result.isFailure) showRequestError(context)
                         }
                     }
                 ) {

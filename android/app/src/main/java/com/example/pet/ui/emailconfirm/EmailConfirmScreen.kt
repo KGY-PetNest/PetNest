@@ -47,7 +47,9 @@ fun EmailConfirmScreen(
 ) {
     val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
+    val requestErrorText = stringResource(R.string.common_request_error)
     var checking by remember { mutableStateOf(false) }
+    var resending by remember { mutableStateOf(false) }
 
     var code by rememberSaveable { mutableStateOf("") }
     var isError by rememberSaveable { mutableStateOf(false) }
@@ -80,7 +82,8 @@ fun EmailConfirmScreen(
             if (result.isSuccess) {
                 onSuccess()
             } else {
-                errorMessage = result.exceptionOrNull()?.message
+                val err = result.exceptionOrNull()
+                errorMessage = if (err is java.io.IOException) requestErrorText else err?.message
                 isError = true
             }
         }
@@ -117,20 +120,24 @@ fun EmailConfirmScreen(
                         plainText = stringResource(R.string.text_6_6),
                         linkText = stringResource(R.string.text_6_7),
                         onClick = {
+                            if (resending) return@AuthFooterLink
                             val send = resend
                             if (send == null) {
                                 onResend()
                                 secondsLeft = RESEND_SECONDS
                             } else {
                                 scope.launch {
+                                    resending = true
                                     val result = send()
+                                    resending = false
                                     if (result.isSuccess) {
                                         code = ""
                                         isError = false
                                         errorMessage = null
                                         secondsLeft = RESEND_SECONDS
                                     } else {
-                                        errorMessage = result.exceptionOrNull()?.message
+                                        val err = result.exceptionOrNull()
+                                        errorMessage = if (err is java.io.IOException) requestErrorText else err?.message
                                         isError = true
                                     }
                                 }

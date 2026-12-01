@@ -58,19 +58,39 @@ class InMemoryProfileRepository : ProfileRepository {
         }
         return Result.success(Unit)
     }
+
+    override fun syncUser(user: AuthUser) {
+        val flow = when (user.role) {
+            UserRole.Owner -> owner
+            UserRole.Volunteer -> volunteer
+        }
+        flow.value = flow.value.copy(
+            name = user.fullName,
+            phone = user.phone,
+            email = user.email,
+            avatarUri = user.avatarUri,
+            joinedAt = user.joinedAt ?: flow.value.joinedAt
+        )
+    }
+
+    override fun reset() {
+        owner.value = MockData.ownerProfile
+        volunteer.value = MockData.volunteerProfile
+    }
 }
 
 class InMemoryPetRepository(private val requests: InMemoryRequestRepository) : PetRepository {
     private val state = MutableStateFlow(MockData.pets)
     override val pets: StateFlow<List<Pet>> = state.asStateFlow()
 
-    override suspend fun save(pet: Pet): Result<Unit> {
+    override suspend fun save(pet: Pet): Result<Pet> {
         delay(FAKE_NETWORK_DELAY_MS)
+        val saved = if (pet.id.isBlank()) pet.copy(id = UUID.randomUUID().toString()) else pet
         state.update { list ->
-            if (list.any { it.id == pet.id }) list.map { if (it.id == pet.id) pet else it } else list + pet
+            if (list.any { it.id == saved.id }) list.map { if (it.id == saved.id) saved else it } else list + saved
         }
-        requests.syncPet(pet)
-        return Result.success(Unit)
+        requests.syncPet(saved)
+        return Result.success(saved)
     }
 
     override suspend fun delete(petId: String): Result<Unit> {
@@ -298,15 +318,7 @@ class InMemoryRequestRepository(
         owner.update { list ->
             list.map { request ->
                 if (request.petId == pet.id && request.status != RequestStatus.Completed) {
-                    request.copy(
-                        title = pet.name,
-                        petInfo = pet.info,
-                        kind = pet.kind,
-                        traits = pet.traits,
-                        traitsOther = pet.traitsOther,
-                        features = pet.features,
-                        petPhotoUri = pet.photoUri
-                    )
+                    request.withSyncedPet(pet)
                 } else {
                     request
                 }
@@ -345,7 +357,13 @@ class InMemoryRequestRepository(
 
 class InMemoryVolunteerRepository : VolunteerRepository {
     private val state = MutableStateFlow(MockData.volunteers)
+    override val currentVolunteerId: String = MockData.CURRENT_VOLUNTEER_ID
     override val volunteers: StateFlow<List<Volunteer>> = state.asStateFlow()
+
+    override suspend fun loadVolunteer(id: String): Result<Volunteer> =
+        volunteers.value.firstOrNull { it.id == id }
+            ?.let { Result.success(it) }
+            ?: Result.failure(NoSuchElementException("Волонтёр не найден"))
 
     override suspend fun update(volunteer: Volunteer): Result<Unit> {
         delay(FAKE_NETWORK_DELAY_MS)
@@ -358,15 +376,39 @@ class InMemoryVolunteerRepository : VolunteerRepository {
             list.map { if (it.id == volunteerId) it.copy(completedCount = it.completedCount + 1) else it }
         }
     }
+
+    fun syncCurrentUser(name: String, phone: String) {
+        state.update { list ->
+            list.map {
+                if (it.id == MockData.CURRENT_VOLUNTEER_ID) it.copy(name = name, phone = phone) else it
+            }
+        }
+    }
+
+    fun resetCurrentUser() {
+        val original = MockData.volunteers.firstOrNull { it.id == MockData.CURRENT_VOLUNTEER_ID } ?: return
+        state.update { list ->
+            list.map {
+                if (it.id == MockData.CURRENT_VOLUNTEER_ID) original else it
+            }
+        }
+    }
 }
 
 class InMemoryOwnerRepository(
     profiles: ProfileRepository,
-    requests: RequestRepository
+    requests: RequestRepository,
+    private val idProvider: () -> String = { MockData.CURRENT_OWNER_ID }
 ) : OwnerRepository {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    override val currentOwnerId: String = MockData.CURRENT_OWNER_ID
+    override val currentOwnerId: String
+        get() = idProvider().ifBlank { MockData.CURRENT_OWNER_ID }
+
+    override suspend fun loadOwner(ownerId: String): Result<OwnerProfile> =
+        owners.value.firstOrNull { it.id == ownerId }
+            ?.let { Result.success(it) }
+            ?: Result.failure(NoSuchElementException("Владелец не найден"))
 
     override val owners: StateFlow<List<OwnerProfile>> =
         combine(profiles.profile(UserRole.Owner), requests.ownerRequests) { profile, ownRequests ->
@@ -380,7 +422,7 @@ class InMemoryOwnerRepository(
         )
 
     private fun currentOwner(profile: UserProfile, ownRequests: List<PetRequest>) = OwnerProfile(
-        id = MockData.CURRENT_OWNER_ID,
+        id = currentOwnerId,
         name = profile.name,
         avatarUri = profile.avatarUri,
         joinedAt = profile.joinedAt,
@@ -515,19 +557,20 @@ class InMemoryChatRepository(
                 val current = list.associateBy { it.id }
                 current.values.forEach { request ->
                     val old = previous[request.id]
+                    val currentVolId = volunteers.currentVolunteerId
                     if (old != null &&
-                        old.chosenVolunteerId == MockData.CURRENT_VOLUNTEER_ID &&
+                        old.chosenVolunteerId == currentVolId &&
                         request.chosenVolunteerId == null &&
                         request.status == RequestStatus.Open
                     ) {
-                        postEvent(UserRole.Volunteer, request, MockData.CURRENT_VOLUNTEER_ID, ChatEvent.VolunteerWithdrew)
+                        postEvent(UserRole.Volunteer, request, currentVolId, ChatEvent.VolunteerWithdrew)
                     }
                     if (old != null &&
-                        request.chosenVolunteerId == MockData.CURRENT_VOLUNTEER_ID &&
+                        request.chosenVolunteerId == currentVolId &&
                         old.status != RequestStatus.Completed &&
                         request.status == RequestStatus.Completed
                     ) {
-                        postEvent(UserRole.Volunteer, request, MockData.CURRENT_VOLUNTEER_ID, ChatEvent.Completed)
+                        postEvent(UserRole.Volunteer, request, currentVolId, ChatEvent.Completed)
                     }
                 }
                 previous = current

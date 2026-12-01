@@ -30,12 +30,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,8 +94,25 @@ fun VolunteerProfileScreen(
     val primary = MaterialTheme.colorScheme.primary
     val bodyStyle = MaterialTheme.typography.bodyLarge
     val volunteer = volunteers.firstOrNull { it.id == volunteerId }
+    var loading by remember(volunteerId) { mutableStateOf(volunteer == null) }
+
+    LaunchedEffect(volunteerId) {
+        if (volunteerId.isNotBlank()) {
+            loading = true
+            AppContainer.volunteers.loadVolunteer(volunteerId)
+            AppContainer.reviews.loadForVolunteer(volunteerId)
+            loading = false
+        }
+    }
+
     if (volunteer == null) {
-        NotFoundScreen(title = stringResource(R.string.text_13_1), onBack = onBack, modifier = modifier)
+        if (loading) {
+            Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        } else {
+            NotFoundScreen(title = stringResource(R.string.text_13_1), onBack = onBack, modifier = modifier)
+        }
         return
     }
     val reviews = allReviews.filter { it.volunteerId == volunteer.id }
@@ -188,14 +207,24 @@ fun VolunteerProfileScreen(
                 }
 
                 ScreenSection(title = stringResource(R.string.text_13_4)) {
-                    Text(text = volunteer.about, style = bodyStyle)
-                    if (volunteer.experience.isNotBlank()) {
-                        Spacer(Modifier.height(10.dp))
+                    if (volunteer.about.isBlank() && volunteer.experience.isBlank()) {
                         Text(
-                            text = stringResource(R.string.text_13_16, volunteer.experience),
-                            style = MaterialTheme.typography.bodyMedium,
+                            text = stringResource(R.string.text_13_10),
+                            style = bodyStyle,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    } else {
+                        if (volunteer.about.isNotBlank()) {
+                            Text(text = volunteer.about, style = bodyStyle)
+                        }
+                        if (volunteer.experience.isNotBlank()) {
+                            if (volunteer.about.isNotBlank()) Spacer(Modifier.height(10.dp))
+                            Text(
+                                text = stringResource(R.string.text_13_16, volunteer.experience),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
 
@@ -214,21 +243,29 @@ fun VolunteerProfileScreen(
                 }
 
                 ScreenSection(title = stringResource(R.string.text_13_6)) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        volunteer.acceptedPets.forEach { pet ->
-                            val label = stringResource(pet.label)
-                            val other = volunteer.acceptedPetsOther.trim()
-                            TagChip(
-                                text = if (pet == AcceptedPet.Other && other.isNotEmpty()) {
-                                    stringResource(R.string.common_label_value, label, other)
-                                } else {
-                                    label
-                                },
-                                large = true
-                            )
+                    if (volunteer.acceptedPets.isEmpty()) {
+                        Text(
+                            text = stringResource(R.string.text_13_10),
+                            style = bodyStyle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            volunteer.acceptedPets.forEach { pet ->
+                                val label = stringResource(pet.label)
+                                val other = volunteer.acceptedPetsOther.trim()
+                                TagChip(
+                                    text = if (pet == AcceptedPet.Other && other.isNotEmpty()) {
+                                        stringResource(R.string.common_label_value, label, other)
+                                    } else {
+                                        label
+                                    },
+                                    large = true
+                                )
+                            }
                         }
                     }
                 }

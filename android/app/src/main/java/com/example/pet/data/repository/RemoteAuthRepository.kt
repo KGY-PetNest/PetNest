@@ -1,186 +1,364 @@
 package com.example.pet.data.repository
 
-import android.content.Context
-import androidx.core.content.edit
 import com.example.pet.data.Account
 import com.example.pet.data.UserRole
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
+import okio.ByteString
 import org.json.JSONObject
+import java.time.LocalDate
 import java.util.Locale
 
 class RemoteAuthRepository(
-    context: Context,
-    restoredRole: UserRole?,
-    private val baseUrl: String = BASE_URL
+    private val storage: AuthStorage,
+    private val baseUrl: String = BASE_URL,
+    private val onUserChanged: (AuthUser?) -> Unit = {},
+    private val photoBytesReader: (String) -> ByteArray? = { null }
 ) : AuthRepository {
 
-    private class Pending(
-        val name: String, val phone: String, val email: String,
-        val password: String, val role: UserRole
-    )
-    private class Response(val code: Int, val body: String, val sessionId: String?)
-
-    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    private val client = OkHttpClient()
-    private val jsonType = "application/json; charset=utf-8".toMediaType()
-    private var pending: Pending? = null
-
-    private val current = MutableStateFlow(restore(restoredRole))
+    private val api = ApiClient(baseUrl)
+    private val current = MutableStateFlow(restore())
     override val account: StateFlow<Account?> = current.asStateFlow()
 
-    val sessionId: String? get() = prefs.getString(KEY_SESSION, null)
+    val cachedUser: AuthUser?
+        get() {
+            val email = storage.email ?: return null
+            val role = storage.role ?: return null
+            val fullName = storage.fullName ?: return null
+            val phone = storage.phone ?: return null
+            val joinedAt = storage.joinedAt?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+            return AuthUser(
+                fullName = fullName,
+                email = email,
+                phone = phone,
+                role = role,
+                id = storage.userId.orEmpty(),
+                joinedAt = joinedAt,
+                avatarUri = storage.avatarUri
+            )
+        }
 
     override suspend fun register(
-        name: String, phone: String, email: String, password: String, role: UserRole
-    ): Result<Unit> = runCatching {
+        name: String,
+        phone: String,
+        email: String,
+        password: String,
+        role: UserRole
+    ): Result<Unit> = runNetworkCall {
         val key = normalize(email)
         val body = JSONObject()
             .put("fullName", name)
             .put("phone", phone)
             .put("email", key)
             .put("password", password)
-            .put("role", role.name.uppercase())
-        val response = post("/users/register", body)
+            .put("role", role.name.uppercase(Locale.ROOT))
+        val response = api.send("POST", "/users/register", body, session = null)
         when (response.code) {
-            202 -> pending = Pending(name, phone, key, password, role)
+            202 -> {
+                storage.pendingRegisterEmail = key
+                storage.pendingRegisterRole = role
+            }
             409 -> throw AccountExistsException()
-            else -> throw Exception(errorText(response))
+            else -> throw Exception(api.errorText(response))
         }
     }
 
-    override suspend fun resendCode(): Result<Unit> {
-        val p = pending ?: return Result.failure(UnsupportedOperationException("Нет ожидающей регистрации"))
-        return register(p.name, p.phone, p.email, p.password, p.role)
+    override suspend fun resendCode(): Result<Unit> = runNetworkCall {
+        val email = storage.pendingRegisterEmail
+            ?: throw UnsupportedOperationException("Нет ожидающей регистрации")
+        val response = api.send("POST", "/users/register/resend", JSONObject().put("email", email), session = null)
+        if (response.code !in 200..299) {
+            throw Exception(api.errorText(response))
+        }
     }
 
-    override suspend fun confirmCode(code: String): Result<Unit> = runCatching {
-        val p = pending ?: throw UnsupportedOperationException("Нет ожидающей регистрации")
-        val response = post("/users/register/confirm", JSONObject().put("email", p.email).put("code", code))
-        if (response.code != 201) throw Exception(errorText(response))
+    override suspend fun confirmCode(code: String): Result<UserRole> = runNetworkCall {
+        val email = storage.pendingRegisterEmail
+            ?: throw UnsupportedOperationException("Нет ожидающей регистрации")
+        val pendingRole = storage.pendingRegisterRole
+        val response = api.send(
+            "POST",
+            "/users/register/confirm",
+            JSONObject().put("email", email).put("code", code),
+            session = null
+        )
+        if (response.code != 201) {
+            if (response.code == 409) throw AccountExistsException()
+            throw Exception(api.errorText(response))
+        }
         val session = response.sessionId ?: throw Exception("Сервер не вернул сессию")
-
-        val account = Account(p.email, setOf(p.role), p.role)
-        prefs.edit { putString(KEY_SESSION, session) }
-        save(account)
-        pending = null
-        current.value = account
+        storage.pendingRegisterEmail = null
+        storage.pendingRegisterRole = null
+        val user = if (response.body.isNotBlank()) {
+            parseUser(response.body)
+        } else {
+            try {
+                fetchMe(session)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                AuthUser("", email, "", pendingRole ?: UserRole.Owner)
+            }
+        }
+        saveSessionUser(session, user)
+        user.role
     }
 
-    override suspend fun login(email: String, password: String): Result<UserRole> = runCatching {
+    override suspend fun login(email: String, password: String): Result<UserRole> = runNetworkCall {
         val key = normalize(email)
-        val response = post("/users/login", JSONObject().put("email", key).put("password", password))
+        val response = api.send(
+            "POST",
+            "/users/login",
+            JSONObject().put("email", key).put("password", password),
+            session = null
+        )
         when (response.code) {
             200 -> Unit
-            401 -> throw AccountNotFoundException()
-            else -> throw Exception(errorText(response))
+            401 -> throw InvalidCredentialsException()
+            else -> throw Exception(api.errorText(response))
         }
         val session = response.sessionId ?: throw Exception("Сервер не вернул сессию")
+        val user = fetchMe(session)
+        saveSessionUser(session, user)
+        user.role
+    }
 
-        val me = get("/users/me", session)
-        if (me.code != 200) throw Exception(errorText(me))
-        val serverRole = JSONObject(me.body).getString("role")
-        val role = UserRole.entries.first { it.name.equals(serverRole, ignoreCase = true) }
+    override suspend fun verifySession(): SessionCheckResult {
+        val session = storage.sessionId
+        if (session == null) {
+            clearLocal()
+            return SessionCheckResult.Invalid
+        }
+        return try {
+            val response = api.send("GET", "/users/me", body = null, session = session)
+            when (response.code) {
+                200 -> {
+                    val user = parseUser(response.body)
+                    saveSessionUser(session, user)
+                    SessionCheckResult.Valid(user)
+                }
+                401 -> {
+                    clearLocal()
+                    SessionCheckResult.Invalid
+                }
+                else -> if (current.value != null) SessionCheckResult.Offline else SessionCheckResult.Invalid
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            if (current.value != null) SessionCheckResult.Offline else SessionCheckResult.Invalid
+        }
+    }
 
-        val account = Account(key, setOf(role), role)
-        prefs.edit { putString(KEY_SESSION, session) }
-        save(account)
-        current.value = account
-        role
+    override suspend fun updateProfile(fullName: String, phone: String): Result<Unit> = runNetworkCall {
+        val session = requireSession()
+        val response = api.send(
+            "PATCH",
+            "/users/me",
+            JSONObject().put("fullName", fullName).put("phone", phone),
+            session = session
+        )
+        when (response.code) {
+            200 -> saveSessionUser(session, parseUser(response.body))
+            401 -> {
+                clearLocal()
+                throw Exception(api.errorText(response))
+            }
+            else -> throw Exception(api.errorText(response))
+        }
+    }
+
+    override suspend fun updateAvatar(photoUri: String?): Result<Unit> = runNetworkCall {
+        if (photoUri != null && (photoUri.startsWith("http://") || photoUri.startsWith("https://"))) {
+            return@runNetworkCall
+        }
+        val session = requireSession()
+        val response = if (photoUri == null) {
+            api.send("DELETE", "/users/me/avatar", session = session)
+        } else {
+            val bytes = photoBytesReader(photoUri)
+                ?: throw IllegalStateException("Не удалось прочитать выбранное фото")
+            val body = JSONObject().put("photo", ByteString.of(*bytes).base64())
+            api.send("PUT", "/users/me/avatar", body, session = session)
+        }
+        when (response.code) {
+            200 -> saveSessionUser(session, parseUser(response.body))
+            401 -> {
+                clearLocal()
+                throw Exception(api.errorText(response))
+            }
+            else -> throw Exception(api.errorText(response))
+        }
+    }
+
+    override suspend fun changeEmail(email: String): Result<Unit> = runNetworkCall {
+        val session = requireSession()
+        val key = normalize(email)
+        val response = api.send("PUT", "/users/email", JSONObject().put("email", key), session = session)
+        when (response.code) {
+            200 -> saveSessionUser(session, parseUser(response.body))
+            409 -> throw AccountExistsException()
+            401 -> {
+                clearLocal()
+                throw Exception(api.errorText(response))
+            }
+            else -> throw Exception(api.errorText(response))
+        }
+    }
+
+    override suspend fun changePassword(currentPassword: String, newPassword: String): Result<Unit> = runNetworkCall {
+        val session = requireSession()
+        val response = api.send(
+            "POST",
+            "/users/password/change",
+            JSONObject().put("currentPassword", currentPassword).put("newPassword", newPassword),
+            session = session
+        )
+        when (response.code) {
+            204, 200 -> Unit
+            403 -> throw WrongPasswordException()
+            401 -> {
+                clearLocal()
+                throw Exception(api.errorText(response))
+            }
+            else -> throw Exception(api.errorText(response))
+        }
+    }
+
+    override suspend fun requestPasswordReset(email: String): Result<Unit> = runNetworkCall {
+        val key = normalize(email)
+        val response = api.send(
+            "POST",
+            "/users/password/reset/request",
+            JSONObject().put("email", key),
+            session = null
+        )
+        when (response.code) {
+            202, 200 -> {
+                storage.pendingResetEmail = key
+                storage.pendingResetToken = null
+            }
+            404 -> throw AccountNotFoundException()
+            else -> throw Exception(api.errorText(response))
+        }
+    }
+
+    override suspend fun resendResetCode(): Result<Unit> {
+        val email = storage.pendingResetEmail
+            ?: return Result.failure(UnsupportedOperationException("Нет активного сброса пароля"))
+        return requestPasswordReset(email)
+    }
+
+    override suspend fun confirmResetCode(code: String): Result<Unit> = runNetworkCall {
+        val email = storage.pendingResetEmail
+            ?: throw UnsupportedOperationException("Нет активного сброса пароля")
+        val response = api.send(
+            "POST",
+            "/users/password/reset/confirm",
+            JSONObject().put("email", email).put("code", code),
+            session = null
+        )
+        if (response.code != 200) throw Exception(api.errorText(response))
+        val token = JSONObject(response.body).getString("resetToken")
+        storage.pendingResetToken = token
+    }
+
+    override suspend fun resetPassword(newPassword: String): Result<Unit> = runNetworkCall {
+        val token = storage.pendingResetToken
+            ?: throw UnsupportedOperationException("Сначала подтвердите код сброса")
+        val response = api.send(
+            "POST",
+            "/users/password/reset",
+            JSONObject().put("resetToken", token).put("newPassword", newPassword),
+            session = null
+        )
+        if (response.code !in 200..299) throw Exception(api.errorText(response))
+        storage.pendingResetToken = null
+        storage.pendingResetEmail = null
+    }
+
+    override fun signOutLocally(): String? {
+        val session = storage.sessionId
+        clearLocal()
+        return session
+    }
+
+    override suspend fun revokeSession(sessionId: String) {
+        try {
+            api.send("POST", "/users/logout", JSONObject(), session = sessionId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+        }
     }
 
     override suspend fun logout() {
-        prefs.edit { remove(KEY_SESSION); remove(KEY_EMAIL) }
+        val session = signOutLocally() ?: return
+        revokeSession(session)
+    }
+
+    private fun restore(): Account? {
+        if (storage.sessionId == null) return null
+        val email = storage.email ?: return null
+        val role = storage.role ?: return null
+        return Account(email, role)
+    }
+
+    private fun requireSession(): String =
+        storage.sessionId ?: throw IllegalStateException("Требуется авторизация")
+
+    private suspend fun fetchMe(session: String): AuthUser {
+        val response = api.send("GET", "/users/me", body = null, session = session)
+        if (response.code != 200) throw Exception(api.errorText(response))
+        return parseUser(response.body)
+    }
+
+    private fun parseUser(body: String): AuthUser {
+        val json = JSONObject(body)
+        val serverRole = json.getString("role")
+        val role = UserRole.entries.first { it.name.equals(serverRole, ignoreCase = true) }
+        val id = json.optLong("id", 0L).takeIf { it > 0L }?.toString().orEmpty()
+        val joinedAt = json.optStringOrEmpty("createdAt")
+            .takeIf { it.isNotBlank() }
+            ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+        val hasAvatar = id.isNotBlank() && json.optBoolean("hasAvatar", false)
+        val avatarVersion = json.optLong("avatarVersion", if (hasAvatar) 1L else 0L)
+        val avatarUri = if (hasAvatar) "${api.baseUrl}/users/$id/avatar?v=$avatarVersion" else null
+        return AuthUser(
+            fullName = json.getString("fullName"),
+            email = normalize(json.getString("email")),
+            phone = json.getString("phone"),
+            role = role,
+            id = id,
+            joinedAt = joinedAt,
+            avatarUri = avatarUri
+        )
+    }
+
+    private fun saveSessionUser(session: String, user: AuthUser) {
+        storage.sessionId = session
+        storage.email = user.email
+        storage.role = user.role
+        storage.fullName = user.fullName
+        storage.phone = user.phone
+        storage.userId = user.id.ifBlank { null }
+        storage.joinedAt = user.joinedAt?.toString()
+        storage.avatarUri = user.avatarUri
+        current.value = Account(user.email, user.role)
+        onUserChanged(user)
+    }
+
+    private fun clearLocal() {
+        storage.clearSession()
         current.value = null
+        onUserChanged(null)
     }
-
-    override suspend fun addRole(role: UserRole): Result<Unit> {
-        val account = current.value ?: return Result.failure(IllegalStateException("Not signed in"))
-        val updated = account.copy(roles = account.roles + role, lastRole = role)
-        save(updated)
-        current.value = updated
-        return Result.success(Unit)
-    }
-
-    override suspend fun switchRole(role: UserRole): Result<Unit> {
-        val account = current.value ?: return Result.failure(IllegalStateException("Not signed in"))
-        if (role !in account.roles) return Result.failure(IllegalStateException("Role is not available"))
-        val updated = account.copy(lastRole = role)
-        save(updated)
-        current.value = updated
-        return Result.success(Unit)
-    }
-
-    // на бэкенде этих эндпоинтов пока нет
-    override suspend fun changeEmail(email: String) = unsupported()
-    override suspend fun requestPasswordReset(target: String) = unsupported()
-    override suspend fun resetPassword(newPassword: String) = unsupported()
-    override suspend fun changePassword(currentPassword: String, newPassword: String) = unsupported()
-
-    private fun unsupported(): Result<Unit> =
-        Result.failure(UnsupportedOperationException("Не поддерживается бэкендом"))
-
-    private fun restore(role: UserRole?): Account? {
-        if (role == null) return null
-        val email = prefs.getString(KEY_EMAIL, null) ?: return Account("", setOf(role), role)
-        val roles = (readRoles(email) ?: emptySet()) + role
-        return Account(email, roles, role)
-    }
-
-    private fun readRoles(email: String): Set<UserRole>? =
-        prefs.getStringSet(KEY_ROLES + email, null)
-            ?.mapNotNull { n -> UserRole.entries.firstOrNull { it.name == n } }
-            ?.toSet()
-            ?.takeIf { it.isNotEmpty() }
-
-    private fun save(account: Account) {
-        if (account.email.isEmpty()) return
-        prefs.edit {
-            putString(KEY_EMAIL, account.email)
-            putStringSet(KEY_ROLES + account.email, account.roles.map { it.name }.toSet())
-        }
-    }
-
-    private suspend fun post(path: String, json: JSONObject): Response = withContext(Dispatchers.IO) {
-        val request = Request.Builder()
-            .url(baseUrl + path)
-            .post(json.toString().toRequestBody(jsonType))
-            .apply { sessionId?.let { header("X-Session-Id", it) } }
-            .build()
-        client.newCall(request).execute().use {
-            Response(it.code, it.body?.string().orEmpty(), it.header("X-Session-Id"))
-        }
-    }
-
-    private suspend fun get(path: String, session: String): Response = withContext(Dispatchers.IO) {
-        val request = Request.Builder()
-            .url(baseUrl + path)
-            .header("X-Session-Id", session)
-            .build()
-        client.newCall(request).execute().use {
-            Response(it.code, it.body?.string().orEmpty(), it.header("X-Session-Id"))
-        }
-    }
-
-    private fun errorText(response: Response): String = runCatching {
-        val errors = JSONObject(response.body).getJSONArray("errors")
-        (0 until errors.length()).joinToString("\n") { errors.getString(it) }
-    }.getOrDefault("Ошибка ${response.code}")
 
     private fun normalize(email: String) = email.trim().lowercase(Locale.ROOT)
 
     companion object {
         const val BASE_URL = "https://petnest.hukm.dev"
-        private const val PREFS_NAME = "pet_auth"
-        private const val KEY_SESSION = "session_id"
-        private const val KEY_EMAIL = "email"
-        private const val KEY_ROLES = "roles_"
     }
 }

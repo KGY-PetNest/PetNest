@@ -1,9 +1,11 @@
 package ru.hukm.petnest.modules.pets
 
 import kotlinx.serialization.Serializable
+import ru.hukm.petnest.modules.requests.RequestRepository
+import ru.hukm.petnest.plugins.statuspages.ConflictException
 import ru.hukm.petnest.plugins.statuspages.NotFoundException
+import ru.hukm.petnest.plugins.validation.PhotoCodec
 import ru.hukm.petnest.plugins.validation.Validatable
-import ru.hukm.petnest.plugins.validation.ValidationException
 import ru.hukm.petnest.plugins.validation.requireValid
 import java.util.Base64
 
@@ -18,16 +20,21 @@ data class PetCreateRequest(
     val traitsOther: String = "",
     val features: String,
     val photo: String? = null,
+    val removePhoto: Boolean = false,
 ) : Validatable {
     init { requireValid() }
 
     override fun validate() = buildList {
-        if (name.isBlank() || name.length > NAME_MAX) add("Укажите имя питомца (до $NAME_MAX символов)")
-        if (animal.isBlank() || animal.length > ANIMAL_MAX) add("Укажите вид животного (до $ANIMAL_MAX символов)")
-        if (age < 1 || age > 99) add("Возраст должен быть от 1 до 99 лет")
-        if (!noTraits && traits.isEmpty() && traitsOther.isBlank()) add("Выберите особенности или отметьте «Без особенностей»")
-        if (traitsOther.length > TRAITS_OTHER_MAX) add("Описание особенностей — до $TRAITS_OTHER_MAX символов")
-        if (features.length < FEATURES_MIN || features.length > FEATURES_MAX) add("Описание особенностей ухода — от $FEATURES_MIN до $FEATURES_MAX символов")
+        val cleanName = name.trim()
+        val cleanAnimal = animal.trim()
+        val cleanTraitsOther = traitsOther.trim()
+        val cleanFeatures = features.trim()
+        if (cleanName.isBlank() || cleanName.length > NAME_MAX) add("Укажите имя питомца (до $NAME_MAX символов)")
+        if (cleanAnimal.isBlank() || cleanAnimal.length > ANIMAL_MAX) add("Укажите вид животного (до $ANIMAL_MAX символов)")
+        if (age < 0 || age > 99) add("Возраст должен быть от 0 до 99 лет")
+        if (!noTraits && traits.isEmpty() && cleanTraitsOther.isBlank()) add("Выберите особенности или отметьте «Без особенностей»")
+        if (cleanTraitsOther.length > TRAITS_OTHER_MAX) add("Описание особенностей — до $TRAITS_OTHER_MAX символов")
+        if (cleanFeatures.length < FEATURES_MIN || cleanFeatures.length > FEATURES_MAX) add("Описание особенностей ухода — от $FEATURES_MIN до $FEATURES_MAX символов")
     }
 
     companion object {
@@ -50,6 +57,7 @@ data class PetResponse(
     val traitsOther: String,
     val features: String,
     val hasPhoto: Boolean,
+    val photoVersion: Long = 0,
 )
 
 @Serializable
@@ -64,13 +72,13 @@ data class PetDetailResponse(
     val features: String,
     val photo: String?,
     val photoContentType: String?,
+    val hasPhoto: Boolean = photo != null,
+    val photoVersion: Long = 0,
 )
 
 object PetService {
-    private const val MAX_PHOTO_BYTES = 10 * 1024 * 1024
-
     suspend fun create(ownerId: Long, dto: PetCreateRequest): PetDetailResponse {
-        val photo = decodePhoto(dto)
+        val photo = dto.photo?.let(PhotoCodec::decodeBase64)
         val pet = PetRepository.create(
             ownerId = ownerId,
             name = dto.name.trim(),
@@ -86,7 +94,9 @@ object PetService {
     }
 
     suspend fun list(ownerId: Long): List<PetResponse> {
-        return PetRepository.findByOwner(ownerId).map { toResponse(it) }
+        val pets = PetRepository.findByOwner(ownerId)
+        val traitsByPet = PetRepository.traitsOf(pets.map { it.id.value })
+        return pets.map { toResponse(it, traitsByPet[it.id.value].orEmpty()) }
     }
 
     suspend fun get(ownerId: Long, petId: Long): PetDetailResponse {
@@ -94,7 +104,7 @@ object PetService {
     }
 
     suspend fun update(ownerId: Long, petId: Long, dto: PetCreateRequest): PetDetailResponse {
-        val photo = decodePhoto(dto)
+        val photo = dto.photo?.let(PhotoCodec::decodeBase64)
         val pet = requireOwnedPet(ownerId, petId)
         PetRepository.update(
             pet = pet,
@@ -106,51 +116,55 @@ object PetService {
             features = dto.features.trim(),
             traits = if (dto.noTraits) emptyList() else dto.traits,
         )
-        if (photo != null) PetRepository.updatePhoto(pet, photo)
+        when {
+            photo != null -> PetRepository.updatePhoto(pet, photo)
+            dto.removePhoto -> PetRepository.clearPhoto(pet)
+        }
         return toDetail(pet)
     }
 
     suspend fun delete(ownerId: Long, petId: Long) {
-        PetRepository.delete(requireOwnedPet(ownerId, petId))
-    }
-
-    private fun decodePhoto(dto: PetCreateRequest): ByteArray? {
-        val raw = dto.photo ?: return null
-        val bytes = try {
-            Base64.getDecoder().decode(raw)
-        } catch (e: IllegalArgumentException) {
-            throw ValidationException(listOf("Некорректное фото"))
+        val pet = requireOwnedPet(ownerId, petId)
+        if (RequestRepository.hasActiveForPet(pet.id.value)) {
+            throw ConflictException("У питомца есть активная заявка", "PET_IN_USE")
         }
-        if (bytes.isEmpty()) throw ValidationException(listOf("Файл фото пустой"))
-        if (bytes.size > MAX_PHOTO_BYTES) throw ValidationException(listOf("Фото слишком большое (максимум 10 МБ)"))
-        if (detectPhotoType(bytes) == null) throw ValidationException(listOf("Фото должно быть в формате JPEG, PNG или WebP"))
-        return bytes
+        if (RequestRepository.hasAnyForPet(pet.id.value)) {
+            PetRepository.softDelete(pet)
+        } else {
+            PetRepository.delete(pet)
+        }
     }
 
-    private fun detectPhotoType(bytes: ByteArray): String? = when {
-        bytes.size >= 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte() -> "image/jpeg"
-        bytes.size >= 8 && bytes[0] == 0x89.toByte() && bytes[1] == 'P'.toByte() && bytes[2] == 'N'.toByte() && bytes[3] == 'G'.toByte() -> "image/png"
-        bytes.size >= 12 && bytes[0] == 'R'.toByte() && bytes[1] == 'I'.toByte() && bytes[2] == 'F'.toByte() && bytes[3] == 'F'.toByte()
-            && bytes[8] == 'W'.toByte() && bytes[9] == 'E'.toByte() && bytes[10] == 'B'.toByte() && bytes[11] == 'P'.toByte() -> "image/webp"
-        else -> null
+    suspend fun getPhoto(requesterId: Long, petId: Long): Pair<ByteArray, String> {
+        val pet = PetRepository.findById(petId) ?: throw NotFoundException("Фото не найдено")
+        if (pet.ownerId.value != requesterId && !RequestRepository.hasAnyForPet(petId)) {
+            throw NotFoundException("Фото не найдено")
+        }
+        if (pet.deleted && !RequestRepository.hasAnyForPet(petId)) {
+            throw NotFoundException("Фото не найдено")
+        }
+        val bytes = pet.photo ?: throw NotFoundException("Фото не найдено")
+        val contentType = PhotoCodec.detectContentType(bytes) ?: throw NotFoundException("Фото не найдено")
+        return bytes to contentType
     }
 
     private suspend fun requireOwnedPet(ownerId: Long, petId: Long): Pet {
-        val pet = PetRepository.findById(petId) ?: throw NotFoundException("Питомец не найден")
+        val pet = PetRepository.findActiveById(petId) ?: throw NotFoundException("Питомец не найден")
         if (pet.ownerId.value != ownerId) throw NotFoundException("Питомец не найден")
         return pet
     }
 
-    private suspend fun toResponse(pet: Pet) = PetResponse(
+    private fun toResponse(pet: Pet, traits: List<PetTrait>) = PetResponse(
         id = pet.id.value,
         name = pet.name,
         animal = pet.animal,
         kind = pet.kind,
         age = pet.age,
-        traits = PetRepository.traitsOf(pet.id.value),
+        traits = traits,
         traitsOther = pet.traitsOther,
         features = pet.features,
         hasPhoto = pet.photo != null,
+        photoVersion = pet.photoVersion,
     )
 
     private suspend fun toDetail(pet: Pet) = PetDetailResponse(
@@ -163,6 +177,8 @@ object PetService {
         traitsOther = pet.traitsOther,
         features = pet.features,
         photo = pet.photo?.let { Base64.getEncoder().encodeToString(it) },
-        photoContentType = pet.photo?.let { detectPhotoType(it) },
+        photoContentType = pet.photo?.let(PhotoCodec::detectContentType),
+        hasPhoto = pet.photo != null,
+        photoVersion = pet.photoVersion,
     )
 }

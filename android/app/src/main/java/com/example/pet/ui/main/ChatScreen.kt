@@ -64,6 +64,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -103,6 +104,7 @@ fun ChatScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    LaunchedEffect(role) { AppContainer.chats.refresh() }
     val allChats by remember(role) { AppContainer.chats.chats(role) }.collectAsStateWithLifecycle()
     val ownerRequests by AppContainer.requests.ownerRequests.collectAsStateWithLifecycle()
     val feed by AppContainer.requests.feed.collectAsStateWithLifecycle()

@@ -2,8 +2,7 @@ package com.example.pet.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import com.example.pet.data.displayPersonName
-import android.graphics.BitmapFactory
-import android.net.Uri
+import com.example.pet.data.repository.PhotoLoader
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
@@ -52,7 +51,6 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -1000,15 +998,7 @@ fun MyResponseStatusChip(status: MyResponseStatus) {
 fun rememberPhoto(photoUri: String?): ImageBitmap? {
     val context = LocalContext.current
     val photo by produceState<ImageBitmap?>(initialValue = null, photoUri) {
-        value = photoUri?.let { uri ->
-            withContext(Dispatchers.IO) {
-                runCatching {
-                    context.contentResolver.openInputStream(Uri.parse(uri))?.use {
-                        BitmapFactory.decodeStream(it)?.asImageBitmap()
-                    }
-                }.getOrNull()
-            }
-        }
+        value = photoUri?.let { uri -> PhotoLoader.load(context, uri) }
     }
     return photo
 }

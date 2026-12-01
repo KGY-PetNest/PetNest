@@ -186,7 +186,14 @@ fun ConversationScreen(
         }
     }
 
-    LaunchedEffect(lastMessage?.id) {
+    LaunchedEffect(chatId) {
+        if (AppContainer.chats.chats(role).value.none { it.id == chatId }) {
+            AppContainer.chats.refresh()
+        }
+        AppContainer.chats.ensureMessagesLoaded(chatId)
+    }
+
+    LaunchedEffect(chatId, lastMessage?.id) {
         if (lastMessage != null && (lastMessage.senderRole == role || listState.firstVisibleItemIndex <= 2)) {
             listState.animateScrollToItem(0)
         }
@@ -344,6 +351,16 @@ fun ConversationScreen(
 
             if (chat.blocked) {
                 BlockedBanner(onUnblock = { safety.blockDialogOpen = true })
+            } else if (chat.blockedByCompanion) {
+                Text(
+                    text = stringResource(R.string.text_10_71),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = ScreenTextPadding, vertical = 16.dp)
+                )
             } else if (!canWrite) {
                 Text(
                     text = stringResource(R.string.text_10_56),

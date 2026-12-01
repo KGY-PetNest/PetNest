@@ -4,11 +4,13 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
-import com.example.pet.data.MockData
+import com.example.pet.data.AppContainer
 import com.example.pet.data.UserRole
 import com.example.pet.navigation.Screen
 import com.example.pet.ui.components.AdaptivePane
@@ -85,12 +87,17 @@ fun BottomNavGraph(
                         onAddPetClick = actions.onAddPet,
                         onPetClick = actions.onEditPet
                     )
-                    UserRole.Volunteer -> VolunteerProfileScreen(
-                        volunteerId = MockData.CURRENT_VOLUNTEER_ID,
-                        onAllReviews = actions.onOpenReviews,
-                        onOpenSettings = actions.onOpenSettings,
-                        onOpenOwner = actions.onOpenOwnerProfile
-                    )
+                    UserRole.Volunteer -> {
+                        val volunteers by AppContainer.volunteers.volunteers.collectAsStateWithLifecycle()
+                        val volunteerId = AppContainer.volunteers.currentVolunteerId
+                            .ifBlank { volunteers.firstOrNull()?.id.orEmpty() }
+                        VolunteerProfileScreen(
+                            volunteerId = volunteerId,
+                            onAllReviews = actions.onOpenReviews,
+                            onOpenSettings = actions.onOpenSettings,
+                            onOpenOwner = actions.onOpenOwnerProfile
+                        )
+                    }
                 }
             }
         }

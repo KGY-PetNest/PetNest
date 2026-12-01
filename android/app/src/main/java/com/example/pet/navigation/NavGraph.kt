@@ -19,7 +19,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -36,6 +35,7 @@ import com.example.pet.data.AppContainer
 import com.example.pet.data.GeoPoint
 import com.example.pet.data.SavedLocation
 import com.example.pet.data.UserRole
+import com.example.pet.data.repository.SessionCheckResult
 import com.example.pet.notifications.ChatNotifier
 import com.example.pet.notifications.PendingChatLink
 import com.example.pet.notifications.PushRegistrar
@@ -63,7 +63,6 @@ import com.example.pet.ui.reviews.ReviewsScreen
 import com.example.pet.ui.settings.SettingsScreen
 import com.example.pet.ui.volunteerprofile.VolunteerProfileScreen
 import com.example.pet.ui.welcome.WelcomeScreen
-import kotlinx.coroutines.launch
 
 private const val PICKED_ADDRESS_KEY = "picked_address"
 private const val ADDED_PET_KEY = "added_pet"
@@ -137,7 +136,8 @@ private val SignedOutRoutes = setOf(
 )
 
 private fun NavHostController.logout(context: Context) {
-    PushRegistrar.signOut(context)
+    val sessionId = AppContainer.auth.signOutLocally()
+    PushRegistrar.signOut(context, sessionId)
     ChatNotifier.cancelAll(context)
     ChatDrafts.clear()
     PendingChatLink.consume()
@@ -171,10 +171,16 @@ fun NavGraph(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val linkScope = rememberCoroutineScope()
     val pendingLink by PendingChatLink.link.collectAsState()
+    val account by AppContainer.auth.account.collectAsState()
     val currentEntry by navController.currentBackStackEntryAsState()
     val currentRoute = currentEntry?.destination?.route
+
+    LaunchedEffect(account, currentRoute) {
+        if (account == null && currentRoute != null && currentRoute !in SignedOutRoutes) {
+            navController.logout(context)
+        }
+    }
 
     LaunchedEffect(pendingLink, currentRoute) {
         val link = pendingLink ?: return@LaunchedEffect
@@ -183,23 +189,14 @@ fun NavGraph(
             return@LaunchedEffect
         }
         PendingChatLink.consume()
-        if (AppContainer.settings.sessionRole == link.role) {
+        if (AppContainer.settings.sessionRole == link.role &&
+            AppContainer.auth.account.value?.role == link.role
+        ) {
             val sameChat = currentRoute == Routes.CONVERSATION &&
                     currentEntry?.arguments?.getString(Routes.CHAT_ID_ARG) == link.chatId
             if (!sameChat) {
                 navController.navigate(Routes.conversation(link.chatId, link.role))
             }
-            return@LaunchedEffect
-        }
-        if (!ChatNotifier.acceptsRole(link.role)) return@LaunchedEffect
-        linkScope.launch {
-            if (AppContainer.auth.switchRole(link.role).isFailure) return@launch
-            AppContainer.settings.setSessionRole(link.role)
-            navController.navigate(Routes.main(link.role)) {
-                popUpTo(navController.graph.id) { inclusive = true }
-                launchSingleTop = true
-            }
-            navController.navigate(Routes.conversation(link.chatId, link.role))
         }
     }
 
@@ -213,20 +210,45 @@ fun NavGraph(
         popExitTransition = defaultPopExit
     ) {
         composable(Screen.Welcome.name) { entry ->
-            val autoRoute = remember {
-                val settings = AppContainer.settings
-                settings.sessionRole?.let { entryRouteFor(it) }
-                    ?: Screen.Login.name.takeIf { settings.onboardingSeen }
+            val needsAutoCheck = remember {
+                AppContainer.settings.sessionRole != null || AppContainer.settings.onboardingSeen
+            }
+            val onAutoRoute: (suspend () -> String?)? = remember(needsAutoCheck) {
+                if (!needsAutoCheck) {
+                    null
+                } else {
+                    {
+                        val settings = AppContainer.settings
+                        if (settings.sessionRole != null) {
+                            when (val check = AppContainer.auth.verifySession()) {
+                                is SessionCheckResult.Valid -> {
+                                    settings.setSessionRole(check.user.role)
+                                    PushRegistrar.register(context)
+                                    entryRouteFor(check.user.role)
+                                }
+                                SessionCheckResult.Offline -> {
+                                    val role = AppContainer.auth.account.value?.role ?: settings.sessionRole
+                                    role?.let { entryRouteFor(it) } ?: Screen.Login.name
+                                }
+                                SessionCheckResult.Invalid -> {
+                                    settings.setSessionRole(null)
+                                    if (settings.onboardingSeen) Screen.Login.name else null
+                                }
+                            }
+                        } else {
+                            Screen.Login.name.takeIf { settings.onboardingSeen }
+                        }
+                    }
+                }
             }
             BottomInsetsPane {
                 WelcomeScreen(
-                    onAutoContinue = autoRoute?.let { route ->
-                        {
-                            entry.ifTop(navController) {
-                                navController.navigate(route) {
-                                    popUpTo(Screen.Welcome.name) { inclusive = true }
-                                    launchSingleTop = true
-                                }
+                    onAutoRoute = onAutoRoute,
+                    onNavigate = { route ->
+                        entry.ifTop(navController) {
+                            navController.navigate(route) {
+                                popUpTo(Screen.Welcome.name) { inclusive = true }
+                                launchSingleTop = true
                             }
                         }
                     },
@@ -287,9 +309,12 @@ fun NavGraph(
             BottomInsetsPane {
                 EmailConfirmScreen(
                     onBack = { entry.ifResumed { navController.popBackStack() } },
-                    verify = { code -> AppContainer.auth.confirmCode(code) },
+                    verify = { code -> AppContainer.auth.confirmCode(code).map { } },
                     onSuccess = {
-                        entry.ifTop(navController) { navController.openLogin() }
+                        val role = AppContainer.auth.account.value?.role ?: UserRole.Owner
+                        AppContainer.settings.setSessionRole(role)
+                        PushRegistrar.register(context)
+                        entry.ifTop(navController) { navController.enterRole(role) }
                     },
                     onResend = { },
                     resend = { AppContainer.auth.resendCode() }
@@ -325,7 +350,8 @@ fun NavGraph(
                         }
                     },
                     onResend = { },
-                    verify = { code -> AppContainer.auth.confirmCode(code) }
+                    verify = { code -> AppContainer.auth.confirmResetCode(code) },
+                    resend = { AppContainer.auth.resendResetCode() }
                 )
             }
         }
@@ -370,17 +396,6 @@ fun NavGraph(
                 SettingsScreen(
                     role = role,
                     onBack = { entry.ifResumed { navController.popBackStack() } },
-                    onBecomeVolunteer = {
-                        entry.ifResumed {
-                            navController.navigate(Routes.editProfile(UserRole.Volunteer, become = true)) {
-                                launchSingleTop = true
-                            }
-                        }
-                    },
-                    onRoleChanged = { newRole ->
-                        AppContainer.settings.setSessionRole(newRole)
-                        entry.ifTop(navController) { navController.enterRole(newRole) }
-                    },
                     onEditProfile = {
                         entry.ifResumed {
                             navController.navigate(Routes.editProfile(role)) { launchSingleTop = true }
@@ -437,28 +452,15 @@ fun NavGraph(
         composable(
             route = Routes.EDIT_PROFILE,
             arguments = listOf(
-                navArgument(Routes.ROLE_ARG) { type = NavType.StringType },
-                navArgument(Routes.BECOME_ARG) {
-                    type = NavType.BoolType
-                    defaultValue = false
-                }
+                navArgument(Routes.ROLE_ARG) { type = NavType.StringType }
             )
         ) { entry ->
             val role = entry.roleArg()
-            val become = entry.arguments?.getBoolean(Routes.BECOME_ARG) ?: false
             BottomInsetsPane(includeIme = false) {
                 EditProfileScreen(
                     role = role,
-                    becomeVolunteer = become,
                     onBack = { entry.ifResumed { navController.popBackStack() } },
-                    onSaved = {
-                        if (become) {
-                            AppContainer.settings.setSessionRole(role)
-                            entry.ifTop(navController) { navController.enterRole(role) }
-                        } else {
-                            entry.ifTop(navController) { navController.popBackStack() }
-                        }
-                    }
+                    onSaved = { entry.ifTop(navController) { navController.popBackStack() } }
                 )
             }
         }

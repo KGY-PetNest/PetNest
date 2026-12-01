@@ -87,8 +87,7 @@ enum class AcceptedPet { Cats, SmallDogs, LargeDogs, Rodents, Birds, Other }
 
 data class Account(
     val email: String,
-    val roles: Set<UserRole>,
-    val lastRole: UserRole
+    val role: UserRole
 )
 
 data class UserProfile(
@@ -146,7 +145,8 @@ data class PetRequest(
     val visitsPerDay: Int = DEFAULT_VISITS_PER_DAY,
     val traitsOther: String = "",
     val ownerConfirmedCompletion: Boolean = false,
-    val volunteerConfirmedCompletion: Boolean = false
+    val volunteerConfirmedCompletion: Boolean = false,
+    val chosenVolunteerName: String? = null
 ) {
     val days: Int
         get() = ChronoUnit.DAYS.between(start, end).toInt().coerceAtLeast(1)
@@ -225,7 +225,8 @@ data class Review(
     val rating: Int,
     val text: String,
     val date: LocalDate,
-    val authorId: String = ""
+    val authorId: String = "",
+    val volunteerName: String = ""
 )
 
 enum class MessageStatus { Sending, Sent, Read, Failed }
@@ -273,7 +274,9 @@ data class Chat(
     val petPhotoUri: String? = null,
     val lastMessage: ChatMessage? = null,
     val unreadCount: Int = 0,
-    val blocked: Boolean = false
+    val blocked: Boolean = false,
+    val blockedByCompanion: Boolean = false,
+    val companionPhone: String = ""
 )
 
 val DayMonthFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMMM", Locale.forLanguageTag("ru"))

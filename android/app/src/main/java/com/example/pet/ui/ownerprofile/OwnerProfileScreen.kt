@@ -19,10 +19,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.RateReview
 import androidx.compose.material.icons.filled.TaskAlt
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
@@ -58,8 +61,25 @@ fun OwnerProfileScreen(
     val volunteers by AppContainer.volunteers.volunteers.collectAsStateWithLifecycle()
     var reportReviewId by rememberSaveable { mutableStateOf<String?>(null) }
     val owner = owners.firstOrNull { it.id == ownerId }
+    var loading by remember(ownerId) { mutableStateOf(owner == null) }
+
+    LaunchedEffect(ownerId) {
+        if (ownerId.isNotBlank()) {
+            loading = true
+            AppContainer.owners.loadOwner(ownerId)
+            AppContainer.reviews.loadForOwner(ownerId)
+            loading = false
+        }
+    }
+
     if (owner == null) {
-        NotFoundScreen(title = stringResource(R.string.text_28_1), onBack = onBack, modifier = modifier)
+        if (loading) {
+            Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        } else {
+            NotFoundScreen(title = stringResource(R.string.text_28_1), onBack = onBack, modifier = modifier)
+        }
         return
     }
     val reviews = allReviews.filter { it.authorId == owner.id }.sortedByDescending { it.date }
@@ -125,9 +145,10 @@ fun OwnerProfileScreen(
                                 val volunteer = volunteers.firstOrNull { it.id == review.volunteerId }
                                 ReviewCard(
                                     review = review,
-                                    personName = volunteer?.let { shortPersonName(it.name) } ?: review.authorName,
+                                    personName = volunteer?.let { shortPersonName(it.name) }
+                                        ?: review.volunteerName.ifBlank { review.authorName },
                                     personPhotoUri = volunteer?.avatarUri,
-                                    onPersonClick = volunteer?.let { { onOpenVolunteer(it.id) } },
+                                    onPersonClick = { onOpenVolunteer(review.volunteerId) },
                                     onReport = if (isOwn) null else {
                                         { reportReviewId = review.id }
                                     }

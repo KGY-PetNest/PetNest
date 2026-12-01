@@ -17,10 +17,12 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.example.pet.R
 import com.example.pet.data.AttachmentKind
 import com.example.pet.data.ChatAttachment
+import com.example.pet.data.repository.AttachmentLoader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -133,6 +135,7 @@ sealed interface AttachmentImageState {
 
 @Composable
 fun rememberAttachmentImageState(uri: String, maxSidePx: Int): AttachmentImageState {
+    val context = LocalContext.current
     val key = "$uri@$maxSidePx"
     val cached = remember(key) {
         ImageCache.get(key)?.let { AttachmentImageState.Ready(it.asImageBitmap()) } ?: AttachmentImageState.Loading
@@ -145,7 +148,7 @@ fun rememberAttachmentImageState(uri: String, maxSidePx: Int): AttachmentImageSt
         }
         value = AttachmentImageState.Loading
         val bitmap = withContext(Dispatchers.IO) {
-            loadScaled(uri, maxSidePx)?.also { ImageCache.put(key, it) }
+            loadScaled(context, uri, maxSidePx)?.also { ImageCache.put(key, it) }
         }
         value = if (bitmap != null) AttachmentImageState.Ready(bitmap.asImageBitmap()) else AttachmentImageState.Failed
     }
@@ -191,15 +194,16 @@ private val ImageCache = object : LruCache<String, Bitmap>(IMAGE_CACHE_BYTES) {
     override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
 }
 
-private fun loadScaled(uri: String, maxSide: Int): Bitmap? = runCatching {
-    val path = Uri.parse(uri).path ?: return null
+private suspend fun loadScaled(context: Context, uri: String, maxSide: Int): Bitmap? = runCatching {
+    val file = AttachmentLoader.resolveFile(context, uri, "img") ?: return null
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeFile(path, bounds)
+    BitmapFactory.decodeFile(file.absolutePath, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
     var sample = 1
     while (bounds.outWidth / (sample * 2) >= maxSide && bounds.outHeight / (sample * 2) >= maxSide) {
         sample *= 2
     }
-    BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
+    BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
 }.getOrNull()
 
 private fun newAttachmentFile(context: Context, extension: String): File {

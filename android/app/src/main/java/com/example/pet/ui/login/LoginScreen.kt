@@ -41,7 +41,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.material3.TextButton
 import com.example.pet.data.UserRole
-import com.example.pet.data.repository.AccountNotFoundException
+import com.example.pet.data.repository.InvalidCredentialsException
 import com.example.pet.ui.components.AppTextField
 import com.example.pet.ui.components.AuthFooterLink
 import com.example.pet.ui.components.FormRules
@@ -71,9 +71,13 @@ fun LoginScreen(
 
     var emailError by rememberSaveable { mutableStateOf<Int?>(null) }
     var passwordError by rememberSaveable { mutableStateOf<Int?>(null) }
+    var submitError by rememberSaveable { mutableStateOf(false) }
+    var submitErrorText by rememberSaveable { mutableStateOf<String?>(null) }
 
     fun submit() {
         if (loading) return
+        submitError = false
+        submitErrorText = null
         emailError = when {
             email.isBlank() -> R.string.text_2_10
             !FormRules.isEmailValid(email) -> R.string.text_2_11
@@ -90,10 +94,11 @@ fun LoginScreen(
                 result
                     .onSuccess { role -> onSuccess(role) }
                     .onFailure { error ->
-                        if (error is AccountNotFoundException) {
-                            emailError = R.string.text_2_17
-                        } else {
+                        if (error is InvalidCredentialsException) {
                             passwordError = R.string.text_2_15
+                        } else {
+                            submitError = true
+                            submitErrorText = if (error is java.io.IOException) null else error.message
                         }
                     }
             }
@@ -162,6 +167,18 @@ fun LoginScreen(
             }
 
             Spacer(Modifier.height(8.dp))
+
+            if (submitError) {
+                Text(
+                    text = submitErrorText ?: stringResource(R.string.common_request_error),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp)
+                )
+            }
 
             PrimaryButton(
                 text = stringResource(R.string.text_2_6),

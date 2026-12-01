@@ -80,7 +80,9 @@ import com.example.pet.data.Pet
 import com.example.pet.data.PetRequest
 import com.example.pet.data.RequestStatus
 import com.example.pet.data.UserRole
+import com.example.pet.data.repository.RequestClosedException
 import com.example.pet.data.repository.RequestOverlapException
+import java.io.IOException
 import com.example.pet.ui.components.AppTextField
 import com.example.pet.ui.components.DateRangeDialog
 import com.example.pet.ui.components.FormRules
@@ -101,7 +103,6 @@ import java.time.LocalDate
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
-import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.launch
 import androidx.compose.material3.AlertDialog
@@ -141,11 +142,17 @@ fun CreateRequestScreen(
     var selectedPetId by rememberSaveable { mutableStateOf(existing?.petId) }
     val selectedPet = pets.firstOrNull { it.id == selectedPetId }
 
+    LaunchedEffect(Unit) {
+        AppContainer.pets.ensureLoaded()
+    }
+
     var petError by rememberSaveable { mutableStateOf(false) }
     var datesError by rememberSaveable { mutableStateOf(false) }
     var overlapError by rememberSaveable { mutableStateOf(false) }
     var pastDatesError by rememberSaveable { mutableStateOf(false) }
     var saveError by remember { mutableStateOf(false) }
+    var saveErrorRes by remember { mutableStateOf<Int?>(null) }
+    var saveErrorText by remember { mutableStateOf<String?>(null) }
     var addressError by rememberSaveable { mutableStateOf(false) }
     var commentError by rememberSaveable { mutableStateOf<Int?>(null) }
 
@@ -220,6 +227,8 @@ fun CreateRequestScreen(
     fun submit(resetConfirmed: Boolean = false) {
         if (saving) return
         saveError = false
+        saveErrorRes = null
+        saveErrorText = null
         petError = selectedPet == null
         datesError = !hasDates
         addressError = address.isBlank()
@@ -251,7 +260,7 @@ fun CreateRequestScreen(
         focusManager.clearFocus()
         val owner = AppContainer.profiles.profile(UserRole.Owner).value
         val request = PetRequest(
-            id = existing?.id ?: UUID.randomUUID().toString(),
+            id = existing?.id.orEmpty(),
             petId = pet.id,
             title = pet.name,
             petInfo = pet.info,
@@ -280,7 +289,19 @@ fun CreateRequestScreen(
             saving = false
             result
                 .onSuccess { onCreate() }
-                .onFailure { if (it is RequestOverlapException) overlapError = true else saveError = true }
+                .onFailure { err ->
+                    when (err) {
+                        is RequestOverlapException -> overlapError = true
+                        is RequestClosedException -> {
+                            saveError = true
+                            saveErrorRes = R.string.text_14_24
+                        }
+                        else -> {
+                            saveError = true
+                            saveErrorText = if (err is IOException) null else err.message?.takeIf { it.isNotBlank() }
+                        }
+                    }
+                }
         }
     }
 
@@ -371,7 +392,7 @@ fun CreateRequestScreen(
                 bottomBar = {
                     if (saveError) {
                         Text(
-                            text = stringResource(R.string.common_request_error),
+                            text = saveErrorText ?: stringResource(saveErrorRes ?: R.string.common_request_error),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
                             modifier = Modifier.padding(bottom = 8.dp)
