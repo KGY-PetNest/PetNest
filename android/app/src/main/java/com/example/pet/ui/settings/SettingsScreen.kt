@@ -44,9 +44,7 @@ import com.example.pet.BuildConfig
 import com.example.pet.R
 import com.example.pet.data.AppContainer
 import com.example.pet.data.ThemeMode
-import com.example.pet.data.UserRole
 import com.example.pet.ui.components.ScreenHeader
-import com.example.pet.ui.components.SectionTitle
 import com.example.pet.ui.components.SegmentedToggle
 import com.example.pet.ui.components.SettingsRow
 import com.example.pet.ui.components.adaptiveContentWidth
@@ -60,7 +58,6 @@ private val themeOptions = listOf(
 
 @Composable
 fun SettingsScreen(
-    role: UserRole,
     onBack: () -> Unit,
     onEditProfile: () -> Unit,
     onChangePassword: () -> Unit,
@@ -92,16 +89,6 @@ fun SettingsScreen(
                     .padding(horizontal = ScreenContentInset)
             ) {
                 Spacer(Modifier.height(ScreenTopGap))
-
-                SectionTitle(stringResource(R.string.text_22_13))
-
-                Spacer(Modifier.height(4.dp))
-
-                Text(
-                    text = stringResource(if (role == UserRole.Owner) R.string.text_22_14 else R.string.text_22_15),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
 
                 ScreenSection(title = stringResource(R.string.text_22_1)) {
                     Column(verticalArrangement = Arrangement.spacedBy(ListItemSpacing)) {

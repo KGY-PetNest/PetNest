@@ -16,7 +16,8 @@ import com.example.pet.navigation.Screen
 import com.example.pet.ui.components.AdaptivePane
 import com.example.pet.ui.volunteerprofile.VolunteerProfileScreen
 
-private const val TAB_FADE_MS = 200
+private const val TAB_FADE_OUT_MS = 90
+private const val TAB_FADE_IN_MS = 110
 
 class MainActions(
     val onBackToFeed: () -> Unit,
@@ -43,10 +44,10 @@ fun BottomNavGraph(
         navController = bottomNavController,
         startDestination = Screen.Feed.name,
         modifier = modifier,
-        enterTransition = { fadeIn(tween(TAB_FADE_MS)) },
-        exitTransition = { fadeOut(tween(TAB_FADE_MS)) },
-        popEnterTransition = { fadeIn(tween(TAB_FADE_MS)) },
-        popExitTransition = { fadeOut(tween(TAB_FADE_MS)) }
+        enterTransition = { fadeIn(tween(TAB_FADE_IN_MS, delayMillis = TAB_FADE_OUT_MS)) },
+        exitTransition = { fadeOut(tween(TAB_FADE_OUT_MS)) },
+        popEnterTransition = { fadeIn(tween(TAB_FADE_IN_MS, delayMillis = TAB_FADE_OUT_MS)) },
+        popExitTransition = { fadeOut(tween(TAB_FADE_OUT_MS)) }
     ) {
         composable(Screen.Feed.name) {
             AdaptivePane {

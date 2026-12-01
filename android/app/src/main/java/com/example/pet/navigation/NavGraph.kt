@@ -8,9 +8,6 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.runtime.Composable
@@ -72,39 +69,31 @@ private const val MAP_START_KEY = "map_start"
 
 private const val NAV_DURATION = 320
 private val defaultEnter: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = {
-    slideIntoContainer(SlideDirection.Start, tween(NAV_DURATION, easing = FastOutSlowInEasing)) +
-            fadeIn(tween(NAV_DURATION / 2))
+    slideIntoContainer(SlideDirection.Start, tween(NAV_DURATION, easing = FastOutSlowInEasing))
 }
 private val defaultExit: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition = {
     slideOutOfContainer(
         SlideDirection.Start,
         tween(NAV_DURATION, easing = FastOutSlowInEasing),
         targetOffset = { it / 4 }
-    ) + fadeOut(tween(NAV_DURATION))
+    )
 }
 private val defaultPopEnter: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = {
     slideIntoContainer(
         SlideDirection.End,
         tween(NAV_DURATION, easing = FastOutSlowInEasing),
         initialOffset = { it / 4 }
-    ) + fadeIn(tween(NAV_DURATION))
+    )
 }
 private val defaultPopExit: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition = {
-    slideOutOfContainer(SlideDirection.End, tween(NAV_DURATION, easing = FastOutSlowInEasing)) +
-            fadeOut(tween(NAV_DURATION / 2))
+    slideOutOfContainer(SlideDirection.End, tween(NAV_DURATION, easing = FastOutSlowInEasing))
 }
 
 private val sheetEnter: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = {
-    slideInVertically(tween(NAV_DURATION, easing = LinearOutSlowInEasing)) { it / 3 } +
-            fadeIn(tween(NAV_DURATION))
+    slideInVertically(tween(NAV_DURATION, easing = LinearOutSlowInEasing)) { it / 3 }
 }
 private val sheetPopExit: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition = {
-    slideOutVertically(tween(NAV_DURATION, easing = FastOutSlowInEasing)) { it / 3 } +
-            fadeOut(tween(NAV_DURATION / 2))
-}
-
-private val mainEnter: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = {
-    fadeIn(tween(NAV_DURATION)) + scaleIn(tween(NAV_DURATION), initialScale = 0.96f)
+    slideOutVertically(tween(NAV_DURATION, easing = FastOutSlowInEasing)) { it / 3 }
 }
 
 private fun NavBackStackEntry.ifResumed(action: () -> Unit) {
@@ -378,8 +367,7 @@ fun NavGraph(
                     type = NavType.StringType
                     defaultValue = UserRole.Owner.name
                 }
-            ),
-            enterTransition = mainEnter
+            )
         ) { entry ->
             MainScreen(
                 navController = navController,
@@ -394,7 +382,6 @@ fun NavGraph(
             val role = entry.roleArg()
             BottomInsetsPane {
                 SettingsScreen(
-                    role = role,
                     onBack = { entry.ifResumed { navController.popBackStack() } },
                     onEditProfile = {
                         entry.ifResumed {
@@ -424,10 +411,7 @@ fun NavGraph(
                     type = NavType.BoolType
                     defaultValue = false
                 }
-            ),
-            enterTransition = {
-                if (initialState.destination.route == Screen.Login.name) mainEnter(this) else defaultEnter(this)
-            }
+            )
         ) { entry ->
             val role = entry.roleArg()
             val firstRun = entry.arguments?.getBoolean(Routes.FIRST_RUN_ARG) ?: false
@@ -713,14 +697,14 @@ fun NavGraph(
             ),
             exitTransition = {
                 if (targetState.destination.route == Routes.MAP_PICKER) {
-                    fadeOut(tween(NAV_DURATION))
+                    ExitTransition.None
                 } else {
                     defaultExit(this)
                 }
             },
             popEnterTransition = {
                 if (initialState.destination.route == Routes.MAP_PICKER) {
-                    fadeIn(tween(NAV_DURATION))
+                    EnterTransition.None
                 } else {
                     defaultPopEnter(this)
                 }

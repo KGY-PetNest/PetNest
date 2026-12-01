@@ -9,8 +9,8 @@ if (file("google-services.json").exists()) {
     apply(plugin = "com.google.gms.google-services")
 }
 
-val appVersionCode = 13
-val appVersionName = "6.4"
+val appVersionCode = 14
+val appVersionName = "6.5"
 
 base {
     archivesName = "PetNest-$appVersionName"
