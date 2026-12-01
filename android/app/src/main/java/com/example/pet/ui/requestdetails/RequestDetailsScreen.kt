@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.TaskAlt
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,6 +54,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,7 +74,6 @@ import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.pet.R
 import com.example.pet.data.AppContainer
-import com.example.pet.data.MockData
 import com.example.pet.data.MyResponseStatus
 import com.example.pet.data.UserRole
 import com.example.pet.data.canChat
@@ -119,18 +120,34 @@ fun RequestDetailsScreen(
     var confirmDone by rememberSaveable { mutableStateOf(false) }
     var confirmingDone by remember { mutableStateOf(false) }
     val bodyStyle = MaterialTheme.typography.bodyLarge
+    val currentVolunteerId = AppContainer.volunteers.currentVolunteerId
+    var loading by remember(requestId) { mutableStateOf(feed.none { it.id == requestId }) }
+
+    LaunchedEffect(requestId) {
+        loading = true
+        AppContainer.requests.ensureFeedLoaded()
+        AppContainer.reviews.ensureMineLoaded()
+        loading = false
+    }
+
     val request = feed.firstOrNull { it.id == requestId }
     if (request == null) {
-        NotFoundScreen(title = stringResource(R.string.text_21_1), onBack = onBack, modifier = modifier)
+        if (loading) {
+            Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        } else {
+            NotFoundScreen(title = stringResource(R.string.text_21_1), onBack = onBack, modifier = modifier)
+        }
         return
     }
     val isResponded = request.id in responded
-    val myStatus = request.statusFor(MockData.CURRENT_VOLUNTEER_ID, responded)
+    val myStatus = request.statusFor(currentVolunteerId, responded)
     val isMine = myStatus == MyResponseStatus.Chosen || myStatus == MyResponseStatus.Completed
     val canChat = myStatus.canChat
     val distanceKm = myLocation?.point?.let { origin -> request.location?.let { origin.distanceKmTo(it) } }
     val ownerReview = allReviews.firstOrNull {
-        it.requestId == request.id && it.volunteerId == MockData.CURRENT_VOLUNTEER_ID
+        it.requestId == request.id && it.volunteerId == currentVolunteerId
     }
     val hasBottomBar = myStatus == null || myStatus == MyResponseStatus.Pending ||
             myStatus == MyResponseStatus.Chosen
@@ -264,7 +281,7 @@ fun RequestDetailsScreen(
         if (openingChat) return
         openingChat = true
         scope.launch {
-            AppContainer.chats.openChat(UserRole.Volunteer, request.id, MockData.CURRENT_VOLUNTEER_ID)
+            AppContainer.chats.openChat(UserRole.Volunteer, request.id, currentVolunteerId)
                 .onSuccess { onOpenChat(it.id) }
                 .onFailure { showRequestError(context) }
             openingChat = false
@@ -602,7 +619,12 @@ fun RequestDetailsScreen(
                                     busy = true
                                     closedError = false
                                     AppContainer.requests.respond(request.id)
-                                        .onFailure { closedError = it is RequestClosedException }
+                                        .onFailure {
+                                            closedError = it is RequestClosedException
+                                            if (it is RequestClosedException) {
+                                                AppContainer.requests.refreshFeed()
+                                            }
+                                        }
                                     busy = false
                                 }
                             }

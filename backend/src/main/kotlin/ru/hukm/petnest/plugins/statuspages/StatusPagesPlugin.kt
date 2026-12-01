@@ -7,8 +7,15 @@ import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.response.respond
 import kotlinx.serialization.MissingFieldException
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import ru.hukm.petnest.plugins.validation.ValidationException
+
+@Serializable
+private data class ErrorResponse(
+    val errors: List<String>,
+    val code: String? = null,
+)
 
 fun Application.configureStatusPages() {
     install(StatusPages) {
@@ -29,10 +36,13 @@ fun Application.configureStatusPages() {
             call.respond(HttpStatusCode.BadRequest, mapOf("errors" to cause.errors))
         }
         exception<ConflictException> { call, cause ->
-            call.respond(HttpStatusCode.Conflict, mapOf("errors" to listOf(cause.message)))
+            call.respond(HttpStatusCode.Conflict, ErrorResponse(listOf(cause.message), cause.code))
         }
         exception<UnauthorizedException> { call, cause ->
             call.respond(HttpStatusCode.Unauthorized, mapOf("errors" to listOf(cause.message)))
+        }
+        exception<ForbiddenException> { call, cause ->
+            call.respond(HttpStatusCode.Forbidden, mapOf("errors" to listOf(cause.message)))
         }
         exception<NotFoundException> { call, cause ->
             call.respond(HttpStatusCode.NotFound, mapOf("errors" to listOf(cause.message)))

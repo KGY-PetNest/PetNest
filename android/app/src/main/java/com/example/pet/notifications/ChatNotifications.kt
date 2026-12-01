@@ -79,7 +79,7 @@ object ChatNotifier {
 
     fun acceptsRole(role: UserRole): Boolean =
         AppContainer.settings.sessionRole != null &&
-                AppContainer.auth.account.value?.roles?.contains(role) == true
+                AppContainer.auth.account.value?.role == role
 
     fun onIncoming(context: Context, incoming: IncomingMessage) {
         if (!acceptsRole(incoming.role)) return

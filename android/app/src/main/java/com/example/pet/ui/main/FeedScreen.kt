@@ -36,6 +36,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -95,6 +96,12 @@ fun FeedScreen(
     val volunteers by AppContainer.volunteers.volunteers.collectAsStateWithLifecycle()
     val pets by AppContainer.pets.pets.collectAsStateWithLifecycle()
     val responses by AppContainer.requests.responses.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        AppContainer.pets.ensureLoaded()
+        AppContainer.requests.ensureOwnerLoaded()
+        AppContainer.reviews.ensureMineLoaded()
+    }
     val reviewedRequestIds = reviews.mapNotNull { it.requestId }.toSet()
     val sortedRequests = remember(requests) { requests.sortedWith(OwnerRequestOrder) }
     val (activeRequests, archivedRequests) = remember(sortedRequests) {
@@ -164,7 +171,8 @@ fun FeedScreen(
                             request = request,
                             photoUri = pets.firstOrNull { it.id == request.petId }?.photoUri ?: request.petPhotoUri,
                             responsesCount = responses[request.id].orEmpty().size,
-                            volunteerName = volunteers.firstOrNull { it.id == request.chosenVolunteerId }?.name,
+                            volunteerName = request.chosenVolunteerName
+                                ?: volunteers.firstOrNull { it.id == request.chosenVolunteerId }?.name,
                             reviewed = request.id in reviewedRequestIds,
                             onClick = { onRequestClick(request.id) },
                             onLeaveReview = { reviewRequestId = request.id }

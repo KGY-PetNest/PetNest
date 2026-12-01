@@ -17,6 +17,7 @@ import com.example.pet.data.UserRole
 import com.example.pet.data.Volunteer
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import java.time.LocalDate
 
 class RequestOverlapException : IllegalStateException()
 
@@ -26,9 +27,27 @@ class RequestClosedException : IllegalStateException()
 
 class WrongPasswordException : IllegalArgumentException()
 
+class InvalidCredentialsException : IllegalArgumentException()
+
 class AccountNotFoundException : NoSuchElementException()
 
 class AccountExistsException : IllegalStateException()
+
+data class AuthUser(
+    val fullName: String,
+    val email: String,
+    val phone: String,
+    val role: UserRole,
+    val id: String = "",
+    val joinedAt: LocalDate? = null,
+    val avatarUri: String? = null
+)
+
+sealed class SessionCheckResult {
+    data class Valid(val user: AuthUser) : SessionCheckResult()
+    data object Invalid : SessionCheckResult()
+    data object Offline : SessionCheckResult()
+}
 
 interface AuthRepository {
     val account: StateFlow<Account?>
@@ -36,24 +55,34 @@ interface AuthRepository {
         get() = null
     suspend fun login(email: String, password: String): Result<UserRole>
     suspend fun register(name: String, phone: String, email: String, password: String, role: UserRole): Result<Unit>
-    suspend fun addRole(role: UserRole): Result<Unit>
-    suspend fun switchRole(role: UserRole): Result<Unit>
+    suspend fun confirmCode(code: String): Result<UserRole>
+    suspend fun resendCode(): Result<Unit>
+    suspend fun verifySession(): SessionCheckResult
+    suspend fun updateProfile(fullName: String, phone: String): Result<Unit>
+    suspend fun updateAvatar(photoUri: String?): Result<Unit> = Result.success(Unit)
     suspend fun changeEmail(email: String): Result<Unit>
-    suspend fun confirmCode(code: String): Result<Unit>
-    suspend fun requestPasswordReset(target: String): Result<Unit>
+    suspend fun requestPasswordReset(email: String): Result<Unit>
+    suspend fun confirmResetCode(code: String): Result<Unit>
+    suspend fun resendResetCode(): Result<Unit>
     suspend fun resetPassword(newPassword: String): Result<Unit>
     suspend fun changePassword(currentPassword: String, newPassword: String): Result<Unit>
+    fun signOutLocally(): String?
+    suspend fun revokeSession(sessionId: String)
     suspend fun logout()
 }
 
 interface ProfileRepository {
     fun profile(role: UserRole): StateFlow<UserProfile>
     suspend fun updateProfile(role: UserRole, profile: UserProfile): Result<Unit>
+    fun syncUser(user: AuthUser)
+    fun reset()
 }
 
 interface PetRepository {
     val pets: StateFlow<List<Pet>>
-    suspend fun save(pet: Pet): Result<Unit>
+    suspend fun ensureLoaded(): Result<Unit> = Result.success(Unit)
+    suspend fun refresh(): Result<Unit> = Result.success(Unit)
+    suspend fun save(pet: Pet): Result<Pet>
     suspend fun delete(petId: String): Result<Unit>
 }
 
@@ -63,6 +92,11 @@ interface RequestRepository {
     val respondedIds: StateFlow<Set<String>>
     val responses: StateFlow<Map<String, List<String>>>
     val favorites: StateFlow<Map<String, Set<String>>>
+    suspend fun ensureOwnerLoaded(): Result<Unit> = Result.success(Unit)
+    suspend fun refreshOwner(): Result<Unit> = Result.success(Unit)
+    suspend fun ensureFeedLoaded(): Result<Unit> = Result.success(Unit)
+    suspend fun refreshFeed(): Result<Unit> = Result.success(Unit)
+    suspend fun loadResponses(requestId: String): Result<Unit> = Result.success(Unit)
     suspend fun save(request: PetRequest): Result<Unit>
     suspend fun respond(requestId: String): Result<Unit>
     suspend fun cancelResponse(requestId: String): Result<Unit>
@@ -74,17 +108,26 @@ interface RequestRepository {
 }
 
 interface VolunteerRepository {
+    val currentVolunteerId: String
     val volunteers: StateFlow<List<Volunteer>>
+    suspend fun ensureLoaded(): Result<Unit> = Result.success(Unit)
+    suspend fun refreshMe(): Result<Unit> = Result.success(Unit)
+    suspend fun loadVolunteer(id: String): Result<Volunteer>
     suspend fun update(volunteer: Volunteer): Result<Unit>
 }
 
 interface OwnerRepository {
     val owners: StateFlow<List<OwnerProfile>>
     val currentOwnerId: String
+    suspend fun loadOwner(ownerId: String): Result<OwnerProfile>
 }
 
 interface ReviewRepository {
     val reviews: StateFlow<List<Review>>
+    suspend fun ensureMineLoaded(): Result<Unit> = Result.success(Unit)
+    suspend fun refreshMine(): Result<Unit> = Result.success(Unit)
+    suspend fun loadForVolunteer(volunteerId: String): Result<Unit> = Result.success(Unit)
+    suspend fun loadForOwner(ownerId: String): Result<Unit> = Result.success(Unit)
     suspend fun add(review: Review): Result<Unit>
     suspend fun report(reviewId: String, reason: ReportReason, comment: String): Result<Unit>
 }
@@ -92,6 +135,8 @@ interface ReviewRepository {
 interface ChatRepository {
     fun chats(role: UserRole): StateFlow<List<Chat>>
     fun messages(chatId: String): StateFlow<List<ChatMessage>>
+    suspend fun refresh(): Result<Unit> = Result.success(Unit)
+    suspend fun ensureMessagesLoaded(chatId: String): Result<Unit> = Result.success(Unit)
     suspend fun openChat(role: UserRole, requestId: String, volunteerId: String): Result<Chat>
     suspend fun send(
         chatId: String,

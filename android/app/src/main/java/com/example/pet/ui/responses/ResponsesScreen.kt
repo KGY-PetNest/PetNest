@@ -58,6 +58,7 @@ import com.example.pet.ui.components.MoreMenuButton
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -152,6 +153,16 @@ fun ResponsesScreen(
     var showLocked by rememberSaveable { mutableStateOf(false) }
     var removed by remember { mutableStateOf(false) }
     var pendingChoice by remember { mutableStateOf<Volunteer?>(null) }
+    var loading by remember(requestId) { mutableStateOf(requests.none { it.id == requestId }) }
+
+    LaunchedEffect(requestId) {
+        loading = true
+        AppContainer.requests.refreshOwner()
+        AppContainer.requests.loadResponses(requestId)
+        AppContainer.reviews.ensureMineLoaded()
+        loading = false
+    }
+
     val responses = remember(volunteers, responseIds, requestId) {
         responseIds[requestId].orEmpty().mapNotNull { id -> volunteers.firstOrNull { it.id == id } }
     }
@@ -161,6 +172,10 @@ fun ResponsesScreen(
     if (request == null) {
         if (removed) {
             Box(modifier = modifier.fillMaxSize())
+        } else if (loading) {
+            Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
         } else {
             NotFoundScreen(title = stringResource(R.string.text_14_1), onBack = onBack, modifier = modifier)
         }
@@ -269,10 +284,13 @@ fun ResponsesScreen(
                                 choosing = true
                                 AppContainer.requests.chooseVolunteer(request.id, if (unselect) null else volunteer.id)
                                     .onFailure {
-                                        showRequestError(
-                                            context,
-                                            if (it is RequestClosedException) R.string.text_14_24 else R.string.common_request_error
-                                        )
+                                        if (it is RequestClosedException) {
+                                            showRequestError(context, R.string.text_14_24)
+                                            AppContainer.requests.refreshOwner()
+                                            AppContainer.requests.loadResponses(request.id)
+                                        } else {
+                                            showRequestError(context, R.string.common_request_error)
+                                        }
                                     }
                                 choosing = false
                             }

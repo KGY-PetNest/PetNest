@@ -47,6 +47,8 @@ import com.example.pet.R
 import com.example.pet.ui.components.AuthFooterLink
 import com.example.pet.ui.components.PrimaryButton
 import com.example.pet.ui.components.adaptiveContentWidth
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 
 private const val DARK_PHOTO_DIM = 0.35f
@@ -57,16 +59,28 @@ fun WelcomeScreen(
     onRegister: () -> Unit,
     onLogin: () -> Unit,
     modifier: Modifier = Modifier,
-    onAutoContinue: (() -> Unit)? = null
+    onAutoRoute: (suspend () -> String?)? = null,
+    onNavigate: (String) -> Unit = {}
 ) {
     var shown by rememberSaveable { mutableStateOf(false) }
+    var checking by rememberSaveable { mutableStateOf(onAutoRoute != null) }
     LaunchedEffect(Unit) { shown = true }
 
-    val currentAutoContinue by rememberUpdatedState(onAutoContinue)
-    if (onAutoContinue != null) {
-        LaunchedEffect(Unit) {
-            delay(SPLASH_DURATION_MS)
-            currentAutoContinue?.invoke()
+    val currentAutoRoute by rememberUpdatedState(onAutoRoute)
+    val currentNavigate by rememberUpdatedState(onNavigate)
+    if (onAutoRoute != null) {
+        LaunchedEffect(onAutoRoute) {
+            val route = coroutineScope {
+                val timer = async { delay(SPLASH_DURATION_MS) }
+                val resolved = async { currentAutoRoute?.invoke() }
+                timer.await()
+                resolved.await()
+            }
+            if (route != null) {
+                currentNavigate(route)
+            } else {
+                checking = false
+            }
         }
     }
 
@@ -157,7 +171,7 @@ fun WelcomeScreen(
 
             Spacer(Modifier.weight(1f))
 
-            if (onAutoContinue == null) {
+            if (!checking) {
                 PrimaryButton(
                     text = stringResource(R.string.text_1_3),
                     onClick = onRegister,

@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Work
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,7 +54,6 @@ import com.example.pet.R
 import com.example.pet.data.AcceptedPet
 import com.example.pet.data.AppContainer
 import com.example.pet.data.HomeConditionType
-import com.example.pet.data.MockData
 import com.example.pet.data.UserProfile
 import com.example.pet.data.UserRole
 import com.example.pet.data.repository.AccountExistsException
@@ -76,37 +76,34 @@ import kotlinx.coroutines.launch
 import com.example.pet.ui.components.rememberLeaveGuard
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.util.Locale
 
 @Composable
 fun EditProfileScreen(
     role: UserRole,
     onBack: () -> Unit,
     onSaved: () -> Unit,
-    modifier: Modifier = Modifier,
-    becomeVolunteer: Boolean = false
+    modifier: Modifier = Modifier
 ) {
     val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
 
-    val profile = remember(role, becomeVolunteer) {
-        AppContainer.profiles.profile(if (becomeVolunteer) UserRole.Owner else role).value
+    val profile by AppContainer.profiles.profile(role).collectAsStateWithLifecycle()
+    val volunteers by AppContainer.volunteers.volunteers.collectAsStateWithLifecycle()
+    val volunteer = if (role == UserRole.Volunteer) {
+        volunteers.firstOrNull { it.id == AppContainer.volunteers.currentVolunteerId }
+    } else {
+        null
     }
-    val volunteer = remember(role) {
-        if (role == UserRole.Volunteer) {
-            AppContainer.volunteers.volunteers.value.firstOrNull { it.id == MockData.CURRENT_VOLUNTEER_ID }
-        } else {
-            null
-        }
-    }
-    val filled = volunteer.takeUnless { becomeVolunteer }
-    val startAvatar = filled?.avatarUri ?: profile.avatarUri
-    val startExperience = filled?.experience.orEmpty()
-    val startAbout = filled?.about.orEmpty()
-    val startHome = filled?.homeConditions?.toSet() ?: emptySet()
-    val startAccepted = filled?.acceptedPets?.toSet() ?: emptySet()
-    val startFormats = filled?.formats?.toSet() ?: emptySet()
-    val startHomeOther = filled?.homeConditionsOther.orEmpty()
-    val startAcceptedOther = filled?.acceptedPetsOther.orEmpty()
+    val startAvatar = volunteer?.avatarUri ?: profile.avatarUri
+    val startExperience = volunteer?.experience.orEmpty()
+    val startAbout = volunteer?.about.orEmpty()
+    val startHome = volunteer?.homeConditions?.toSet() ?: emptySet()
+    val startAccepted = volunteer?.acceptedPets?.toSet() ?: emptySet()
+    val startFormats = volunteer?.formats?.toSet() ?: emptySet()
+    val startHomeOther = volunteer?.homeConditionsOther.orEmpty()
+    val startAcceptedOther = volunteer?.acceptedPetsOther.orEmpty()
 
     var name by rememberSaveable { mutableStateOf(profile.name) }
     var avatarUri by rememberSaveable { mutableStateOf(startAvatar) }
@@ -119,6 +116,27 @@ fun EditProfileScreen(
     var formats by rememberSaveable { mutableStateOf(startFormats) }
     var homeOther by rememberSaveable { mutableStateOf(startHomeOther) }
     var acceptedOther by rememberSaveable { mutableStateOf(startAcceptedOther) }
+    var volunteerSynced by rememberSaveable { mutableStateOf(startAbout.isNotBlank() || startExperience.isNotBlank()) }
+
+    LaunchedEffect(role) {
+        if (role == UserRole.Volunteer) AppContainer.volunteers.ensureLoaded()
+    }
+
+    LaunchedEffect(volunteer) {
+        if (volunteer != null && !volunteerSynced &&
+            (volunteer.about.isNotBlank() || volunteer.experience.isNotBlank() || volunteer.acceptedPets.isNotEmpty())
+        ) {
+            avatarUri = volunteer.avatarUri ?: profile.avatarUri
+            experience = volunteer.experience
+            about = volunteer.about
+            homeConditions = volunteer.homeConditions.toSet()
+            acceptedPets = volunteer.acceptedPets.toSet()
+            formats = volunteer.formats.toSet()
+            homeOther = volunteer.homeConditionsOther
+            acceptedOther = volunteer.acceptedPetsOther
+            volunteerSynced = true
+        }
+    }
 
     var nameError by rememberSaveable { mutableStateOf<Int?>(null) }
     var phoneError by rememberSaveable { mutableStateOf<Int?>(null) }
@@ -130,6 +148,7 @@ fun EditProfileScreen(
     var formatsError by rememberSaveable { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf(false) }
+    var saveErrorText by rememberSaveable { mutableStateOf<String?>(null) }
 
     val hasChanges = name != profile.name ||
             avatarUri != startAvatar ||
@@ -149,6 +168,7 @@ fun EditProfileScreen(
     fun submit(emailConfirmed: Boolean = false) {
         if (saving) return
         saveError = false
+        saveErrorText = null
         nameError = FormRules.fullNameError(name)
         phoneError = if (phone.length != FormRules.PHONE_LENGTH) R.string.text_3_6 else null
         emailError = when {
@@ -166,7 +186,8 @@ fun EditProfileScreen(
         val hasErrors = listOf(nameError, phoneError, emailError, experienceError, aboutError).any { it != null } ||
                 acceptedError || acceptedOtherError || formatsError
         if (hasErrors) return
-        if (!emailConfirmed && email.trim() != profile.email) {
+        val normalizedEmail = email.trim()
+        if (!emailConfirmed && !normalizedEmail.equals(profile.email, ignoreCase = true)) {
             confirmEmail = true
             return
         }
@@ -174,41 +195,62 @@ fun EditProfileScreen(
         focusManager.clearFocus()
         scope.launch {
             saving = true
-            val emailResult = if (email.trim() != profile.email) {
-                AppContainer.auth.changeEmail(email.trim())
-            } else {
-                Result.success(Unit)
-            }
-            if (emailResult.isFailure) {
-                saving = false
-                if (emailResult.exceptionOrNull() is AccountExistsException) {
-                    emailError = R.string.text_17_20
-                } else {
-                    saveError = true
+            val normalizedName = FormRules.normalizeFullName(name)
+            if (!normalizedEmail.equals(profile.email, ignoreCase = true)) {
+                val emailResult = AppContainer.auth.changeEmail(normalizedEmail)
+                if (emailResult.isFailure) {
+                    saving = false
+                    val err = emailResult.exceptionOrNull()
+                    if (err is AccountExistsException) {
+                        emailError = R.string.text_17_20
+                    } else {
+                        saveError = true
+                        saveErrorText = if (err is java.io.IOException) null else err?.message
+                    }
+                    return@launch
                 }
-                return@launch
+            }
+            if (normalizedName != profile.name || phone != profile.phone) {
+                val remoteProfileResult = AppContainer.auth.updateProfile(normalizedName, phone)
+                if (remoteProfileResult.isFailure) {
+                    saving = false
+                    val err = remoteProfileResult.exceptionOrNull()
+                    saveError = true
+                    saveErrorText = if (err is java.io.IOException) null else err?.message
+                    return@launch
+                }
+            }
+            if (avatarUri != startAvatar) {
+                val avatarResult = AppContainer.auth.updateAvatar(avatarUri)
+                if (avatarResult.isFailure) {
+                    saving = false
+                    val err = avatarResult.exceptionOrNull()
+                    saveError = true
+                    saveErrorText = if (err is java.io.IOException) null else err?.message
+                    return@launch
+                }
+            }
+            val finalAvatar = if (avatarUri != startAvatar) {
+                AppContainer.profiles.profile(role).value.avatarUri
+            } else {
+                startAvatar
             }
             val profileResult = AppContainer.profiles.updateProfile(
                 role,
                 UserProfile(
-                    name = FormRules.normalizeFullName(name),
+                    name = normalizedName,
                     phone = phone,
-                    email = email.trim(),
-                    avatarUri = avatarUri,
+                    email = normalizedEmail.lowercase(Locale.ROOT),
+                    avatarUri = finalAvatar,
                     joinedAt = profile.joinedAt
                 )
             )
-            val otherRole = if (role == UserRole.Owner) UserRole.Volunteer else UserRole.Owner
-            if (profileResult.isSuccess && email.trim() != profile.email) {
-                val other = AppContainer.profiles.profile(otherRole).value
-                AppContainer.profiles.updateProfile(otherRole, other.copy(email = email.trim()))
-            }
-            val volunteerResult = if (volunteer != null && profileResult.isSuccess) {
+            val result = if (volunteer != null && profileResult.isSuccess) {
                 AppContainer.volunteers.update(
                     volunteer.copy(
-                        name = FormRules.normalizeFullName(name),
+                        name = normalizedName,
                         phone = phone,
-                        avatarUri = avatarUri,
+                        avatarUri = finalAvatar,
                         experience = experience.trim(),
                         about = about.trim(),
                         homeConditions = if (CareFormat.AtVolunteer in formats) {
@@ -225,13 +267,14 @@ fun EditProfileScreen(
             } else {
                 profileResult
             }
-            val result = if (becomeVolunteer && volunteerResult.isSuccess) {
-                AppContainer.auth.addRole(UserRole.Volunteer)
-            } else {
-                volunteerResult
-            }
             saving = false
-            if (result.isSuccess) onSaved() else saveError = true
+            if (result.isSuccess) {
+                onSaved()
+            } else {
+                val err = result.exceptionOrNull()
+                saveError = true
+                saveErrorText = if (err is java.io.IOException) null else err?.message
+            }
         }
     }
 
@@ -273,7 +316,7 @@ fun EditProfileScreen(
                 .padding(horizontal = ScreenHorizontalPadding)
         ) {
             ScreenHeader(
-                title = stringResource(if (becomeVolunteer) R.string.text_17_17 else R.string.text_17_1),
+                title = stringResource(R.string.text_17_1),
                 onBack = leave
             )
 
@@ -286,14 +329,14 @@ fun EditProfileScreen(
                 bottomBar = {
                     if (saveError) {
                         Text(
-                            text = stringResource(R.string.common_request_error),
+                            text = saveErrorText ?: stringResource(R.string.common_request_error),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
                             modifier = Modifier.padding(bottom = 8.dp)
                         )
                     }
                     PrimaryButton(
-                        text = stringResource(if (becomeVolunteer) R.string.common_become_volunteer else R.string.text_4_7),
+                        text = stringResource(R.string.text_4_7),
                         loading = saving,
                         onClick = { submit() }
                     )
@@ -307,9 +350,6 @@ fun EditProfileScreen(
                         .padding(start = ScreenContentInset, end = ScreenContentInset, top = ScreenTopGap)
                         .animateContentSize()
                 ) {
-                    if (becomeVolunteer) {
-                        FieldHint(stringResource(R.string.text_17_18))
-                    }
                     AvatarPicker(
                         name = name,
                         photoUri = avatarUri,

@@ -74,7 +74,7 @@ import com.example.pet.ui.components.SelectableChips
 import com.example.pet.ui.components.label
 import com.example.pet.ui.components.adaptiveContentWidth
 import com.example.pet.ui.components.clearFocusOnTap
-import java.util.UUID
+import java.io.IOException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.example.pet.ui.components.rememberLeaveGuard
@@ -107,6 +107,9 @@ fun PetProfileScreen(
     val initialNoTraits = existing != null && existing.traits.isEmpty() && existing.traitsOther.isBlank()
     var noTraits by rememberSaveable { mutableStateOf(initialNoTraits) }
     var saving by remember { mutableStateOf(false) }
+    var saveError by remember { mutableStateOf(false) }
+    var saveErrorText by remember { mutableStateOf<String?>(null) }
+    var deleteBlockedByServer by remember { mutableStateOf(false) }
 
     val hasChanges = photoUri != existing?.photoUri ||
             name != existing?.name.orEmpty() ||
@@ -138,21 +141,24 @@ fun PetProfileScreen(
 
     fun submit() {
         if (saving) return
+        saveError = false
+        saveErrorText = null
         nameError = name.isBlank()
         animalError = animal.isBlank()
         if (kind == null && !kindManual && !animalError) kind = kindFromAnimal(animal)
         kindError = kind == null
         traitsError = !noTraits && traits.isEmpty() && traitsOther.isBlank()
-        ageError = age.isBlank()
+        val parsedAge = age.toIntOrNull()
+        ageError = parsedAge == null || parsedAge !in 0..99
         featuresError = FormRules.descriptionError(features, R.string.text_4_13)
         val selectedKind = kind
-        if (!nameError && !animalError && selectedKind != null && !traitsError && !ageError && featuresError == null) {
+        if (!nameError && !animalError && selectedKind != null && !traitsError && !ageError && parsedAge != null && featuresError == null) {
             focusManager.clearFocus()
             val pet = Pet(
-                id = existing?.id ?: UUID.randomUUID().toString(),
+                id = existing?.id.orEmpty(),
                 name = name.trim(),
                 animal = animal.trim(),
-                age = age.toIntOrNull() ?: 0,
+                age = parsedAge,
                 traits = if (noTraits) emptyList() else PetTrait.entries.filter { it in traits },
                 features = features.trim(),
                 photoUri = photoUri,
@@ -162,25 +168,37 @@ fun PetProfileScreen(
             saving = true
             scope.launch {
                 AppContainer.pets.save(pet)
-                    .onSuccess { onSave(pet.id) }
-                    .onFailure { saving = false }
+                    .onSuccess { savedPet -> onSave(savedPet.id) }
+                    .onFailure { err ->
+                        saving = false
+                        saveError = true
+                        saveErrorText = if (err is IOException) null else err.message?.takeIf { it.isNotBlank() }
+                    }
             }
         }
     }
 
     if (confirmDelete && existing != null) {
-        val hasActiveRequest = remember(existing.id) {
-            AppContainer.requests.ownerRequests.value.any {
+        val hasActiveRequest = remember(existing.id, deleteBlockedByServer) {
+            deleteBlockedByServer || AppContainer.requests.ownerRequests.value.any {
                 it.petId == existing.id && it.status != RequestStatus.Completed
             }
         }
         if (hasActiveRequest) {
             AlertDialog(
-                onDismissRequest = { confirmDelete = false },
+                onDismissRequest = {
+                    confirmDelete = false
+                    deleteBlockedByServer = false
+                },
                 title = { Text(stringResource(R.string.text_4_16)) },
                 text = { Text(stringResource(R.string.text_4_27, existing.name)) },
                 confirmButton = {
-                    TextButton(onClick = { confirmDelete = false }) {
+                    TextButton(
+                        onClick = {
+                            confirmDelete = false
+                            deleteBlockedByServer = false
+                        }
+                    ) {
                         Text(stringResource(R.string.common_ok))
                     }
                 }
@@ -193,10 +211,22 @@ fun PetProfileScreen(
                 confirmButton = {
                     TextButton(onClick = {
                         confirmDelete = false
+                        saving = true
+                        saveError = false
+                        saveErrorText = null
                         scope.launch {
                             AppContainer.pets.delete(existing.id)
                                 .onSuccess { onSave(null) }
-                                .onFailure { if (it is PetInUseException) confirmDelete = true }
+                                .onFailure { err ->
+                                    saving = false
+                                    if (err is PetInUseException) {
+                                        deleteBlockedByServer = true
+                                        confirmDelete = true
+                                    } else {
+                                        saveError = true
+                                        saveErrorText = if (err is IOException) null else err.message?.takeIf { it.isNotBlank() }
+                                    }
+                                }
                         }
                     }) {
                         Text(
@@ -253,6 +283,14 @@ fun PetProfileScreen(
                     .fillMaxWidth(),
                 dividerVisible = scrollState.canScrollForward,
                 bottomBar = {
+                    if (saveError) {
+                        Text(
+                            text = saveErrorText ?: stringResource(R.string.common_request_error),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(bottom = 8.dp)
+                        )
+                    }
                     PrimaryButton(
                         text = stringResource(R.string.text_4_7),
                         loading = saving,

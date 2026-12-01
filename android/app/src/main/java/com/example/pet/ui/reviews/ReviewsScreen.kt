@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,6 +42,10 @@ fun ReviewsScreen(
     val allReviews by AppContainer.reviews.reviews.collectAsStateWithLifecycle()
     val owners by AppContainer.owners.owners.collectAsStateWithLifecycle()
     var reportReviewId by rememberSaveable { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(volunteerId) {
+        AppContainer.reviews.loadForVolunteer(volunteerId)
+    }
 
     reportReviewId?.let { id -> ReviewReportSheet(reviewId = id, onDismiss = { reportReviewId = null }) }
     val reviews = allReviews.filter { it.volunteerId == volunteerId }

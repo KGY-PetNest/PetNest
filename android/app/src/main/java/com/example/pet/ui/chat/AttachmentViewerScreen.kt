@@ -25,6 +25,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -34,6 +35,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -43,6 +45,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.pet.R
 import com.example.pet.data.AppContainer
 import com.example.pet.data.AttachmentKind
+import com.example.pet.data.repository.AttachmentLoader
 import com.example.pet.ui.components.NotFoundScreen
 import com.example.pet.ui.components.ScreenHeader
 import kotlinx.coroutines.Dispatchers
@@ -61,6 +64,10 @@ fun AttachmentViewerScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    LaunchedEffect(chatId) {
+        AppContainer.chats.ensureMessagesLoaded(chatId)
+    }
+    val context = LocalContext.current
     val messages by remember(chatId) { AppContainer.chats.messages(chatId) }.collectAsStateWithLifecycle()
     val attachment = messages.firstOrNull { it.id == messageId }?.attachment
     if (attachment == null) {
@@ -85,12 +92,29 @@ fun AttachmentViewerScreen(
             when (attachment.kind) {
                 AttachmentKind.Image -> AttachmentImage(uri = attachment.uri)
                 AttachmentKind.Pdf -> {
-                    val file = remember(attachment.uri) { attachmentFile(attachment.uri) }
-                    if (file != null) PdfPages(file = file) else ViewerError()
+                    val fileState by produceState<PdfFileState>(initialValue = PdfFileState.Loading, attachment.uri) {
+                        val file = withContext(Dispatchers.IO) {
+                            AttachmentLoader.resolveFile(context, attachment.uri, "pdf")
+                        }
+                        value = if (file != null) PdfFileState.Ready(file) else PdfFileState.Failed
+                    }
+                    when (val current = fileState) {
+                        PdfFileState.Loading -> Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                            CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(32.dp))
+                        }
+                        PdfFileState.Failed -> ViewerError()
+                        is PdfFileState.Ready -> PdfPages(file = current.file)
+                    }
                 }
             }
         }
     }
+}
+
+private sealed interface PdfFileState {
+    data object Loading : PdfFileState
+    data object Failed : PdfFileState
+    class Ready(val file: File) : PdfFileState
 }
 
 @Composable

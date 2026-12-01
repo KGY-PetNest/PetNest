@@ -81,7 +81,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.pet.R
 import com.example.pet.data.AppContainer
 import com.example.pet.data.DayMonthFormat
-import com.example.pet.data.MockData
 import com.example.pet.data.MyResponseStatus
 import com.example.pet.data.PetKind
 import com.example.pet.data.PetRequest
@@ -163,14 +162,20 @@ fun VolunteerFeedScreen(
     val feed by AppContainer.requests.feed.collectAsStateWithLifecycle()
     val responded by AppContainer.requests.respondedIds.collectAsStateWithLifecycle()
     val myLocation by AppContainer.settings.volunteerLocation.collectAsStateWithLifecycle()
+    val volunteers by AppContainer.volunteers.volunteers.collectAsStateWithLifecycle()
+    val currentVolunteerId = AppContainer.volunteers.currentVolunteerId
+    val me = volunteers.firstOrNull { it.id == currentVolunteerId }
+
+    LaunchedEffect(Unit) {
+        AppContainer.volunteers.ensureLoaded()
+        AppContainer.requests.ensureFeedLoaded()
+    }
 
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var kinds by rememberSaveable { mutableStateOf(emptySet<PetKind>()) }
     var formats by rememberSaveable {
         mutableStateOf(
-            AppContainer.volunteers.volunteers.value
-                .firstOrNull { it.id == MockData.CURRENT_VOLUNTEER_ID }
-                ?.formats
+            me?.formats
                 ?.takeIf { it.size == 1 }
                 ?.toSet()
                 ?: emptySet()
@@ -184,8 +189,6 @@ fun VolunteerFeedScreen(
     var exclude by rememberSaveable { mutableStateOf(emptySet<PetTrait>()) }
     var noTraitsOnly by rememberSaveable { mutableStateOf(false) }
     var suitsMe by rememberSaveable { mutableStateOf(false) }
-    val volunteers by AppContainer.volunteers.volunteers.collectAsStateWithLifecycle()
-    val me = volunteers.firstOrNull { it.id == MockData.CURRENT_VOLUNTEER_ID }
 
     var sortMenuOpen by remember { mutableStateOf(false) }
     var datesDialogOpen by remember { mutableStateOf(false) }
@@ -283,10 +286,10 @@ fun VolunteerFeedScreen(
             }
     }
 
-    val myResponses = remember(feed, responded) {
+    val myResponses = remember(feed, responded, currentVolunteerId) {
         feed
             .mapNotNull { request ->
-                request.statusFor(MockData.CURRENT_VOLUNTEER_ID, responded)?.let { request to it }
+                request.statusFor(currentVolunteerId, responded)?.let { request to it }
             }
             .sortedWith(
                 compareBy(
@@ -320,7 +323,7 @@ fun VolunteerFeedScreen(
         if (openingChat) return
         openingChat = true
         scope.launch {
-            AppContainer.chats.openChat(UserRole.Volunteer, requestId, MockData.CURRENT_VOLUNTEER_ID)
+            AppContainer.chats.openChat(UserRole.Volunteer, requestId, currentVolunteerId)
                 .onSuccess { onOpenChat(it.id) }
                 .onFailure { showRequestError(context) }
             openingChat = false

@@ -29,6 +29,8 @@ object PetsTable : LongIdTable("pets") {
     val traitsOther = varchar("traits_other", 200).default("")
     val features = varchar("features", 1000)
     val photo = binary("photo").nullable()
+    val photoVersion = long("photo_version").default(0L)
+    val deleted = bool("deleted").default(false)
 }
 
 object PetTraitsTable : Table("pet_traits") {
@@ -49,4 +51,6 @@ class Pet(id: EntityID<Long>) : LongEntity(id) {
     var traitsOther by PetsTable.traitsOther
     var features by PetsTable.features
     var photo by PetsTable.photo
+    var photoVersion by PetsTable.photoVersion
+    var deleted by PetsTable.deleted
 }

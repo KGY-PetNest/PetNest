@@ -262,7 +262,7 @@ fun ReviewSummary(reviews: List<Review>, modifier: Modifier = Modifier) {
 @Composable
 fun ReviewSheet(
     volunteerName: String,
-    onSubmit: suspend (rating: Int, text: String) -> Unit,
+    onSubmit: suspend (rating: Int, text: String) -> Result<Unit>,
     onDismiss: () -> Unit
 ) {
     val sendingState = remember { mutableStateOf(false) }
@@ -271,6 +271,7 @@ fun ReviewSheet(
     var text by rememberSaveable { mutableStateOf("") }
     var ratingError by rememberSaveable { mutableStateOf(false) }
     var textError by rememberSaveable { mutableStateOf(false) }
+    var failed by rememberSaveable { mutableStateOf(false) }
     val dirtyState = rememberUpdatedState(rating > 0 || text.isNotBlank())
     val allowHideState = remember { mutableStateOf(false) }
     var askDiscard by remember { mutableStateOf(false) }
@@ -374,6 +375,7 @@ fun ReviewSheet(
                 onValueChange = {
                     text = it.take(FormRules.LONG_TEXT_MAX_LENGTH)
                     textError = false
+                    failed = false
                 },
                 placeholder = { Text(stringResource(R.string.text_15_6)) },
                 isError = textError,
@@ -388,6 +390,19 @@ fun ReviewSheet(
                     .height(140.dp)
             )
 
+            AnimatedVisibility(
+                visible = failed,
+                enter = revealEnter(),
+                exit = revealExit()
+            ) {
+                Text(
+                    text = stringResource(R.string.common_send_failed),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+            }
+
             Spacer(Modifier.height(FormButtonGap))
 
             PrimaryButton(
@@ -399,10 +414,11 @@ fun ReviewSheet(
                         textError = text.trim().length < FormRules.DESCRIPTION_MIN_LENGTH
                         if (!ratingError && !textError) {
                             sending = true
+                            failed = false
                             scope.launch {
-                                onSubmit(rating, text.trim())
+                                val result = onSubmit(rating, text.trim())
                                 sending = false
-                                close()
+                                if (result.isSuccess) close() else failed = true
                             }
                         }
                     }

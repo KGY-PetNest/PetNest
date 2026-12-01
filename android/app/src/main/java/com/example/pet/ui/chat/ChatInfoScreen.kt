@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -63,7 +64,6 @@ import com.example.pet.R
 import com.example.pet.data.AppContainer
 import com.example.pet.data.AttachmentKind
 import com.example.pet.data.ChatMessage
-import com.example.pet.data.MockData
 import com.example.pet.data.MyResponseStatus
 import com.example.pet.data.RequestStatus
 import com.example.pet.data.UserRole
@@ -103,6 +103,19 @@ fun ChatInfoScreen(
 
     val safety = rememberChatSafetyState()
     val chat = chats.firstOrNull { it.id == chatId } ?: safety.deletedChat?.takeIf { it.id == chatId }
+
+    LaunchedEffect(chatId) {
+        if (chat == null) AppContainer.chats.refresh()
+        AppContainer.chats.ensureMessagesLoaded(chatId)
+    }
+
+    LaunchedEffect(role, chat?.volunteerId) {
+        val volunteerId = chat?.volunteerId ?: return@LaunchedEffect
+        if (role == UserRole.Owner && volunteers.none { it.id == volunteerId }) {
+            AppContainer.volunteers.loadVolunteer(volunteerId)
+        }
+    }
+
     if (chat == null) {
         NotFoundScreen(title = stringResource(R.string.text_23_1), onBack = onBack, modifier = modifier)
         return
@@ -112,18 +125,19 @@ fun ChatInfoScreen(
         UserRole.Volunteer -> feed
     }.firstOrNull { it.id == chat.requestId }
     val myStatus = if (role == UserRole.Volunteer) {
-        request?.statusFor(MockData.CURRENT_VOLUNTEER_ID, responded)
+        request?.statusFor(AppContainer.volunteers.currentVolunteerId, responded)
     } else {
         null
     }
-    val companionPhone = when (role) {
+    val statePhone = when (role) {
         UserRole.Volunteer -> request?.ownerPhone?.takeIf {
             myStatus == MyResponseStatus.Chosen || myStatus == MyResponseStatus.Completed
         }
         UserRole.Owner -> volunteers.firstOrNull { it.id == chat.volunteerId }?.phone?.takeIf {
             request != null && request.chosenVolunteerId == chat.volunteerId && request.status != RequestStatus.Open
         }
-    }?.takeIf { it.isNotBlank() }
+    }
+    val companionPhone = (statePhone?.takeIf { it.isNotBlank() } ?: chat.companionPhone).takeIf { it.isNotBlank() }
     val phoneLater = companionPhone == null && when (role) {
         UserRole.Volunteer -> myStatus == MyResponseStatus.Pending
         UserRole.Owner -> request != null && request.status == RequestStatus.Open && !request.isExpired
